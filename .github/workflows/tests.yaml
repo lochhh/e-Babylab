@@ -74,6 +74,8 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
 
   e2e-ubuntu:
+    # Skip the slow Docker + browser run when unit tests already fail
+    needs: [test-js, test-python]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
