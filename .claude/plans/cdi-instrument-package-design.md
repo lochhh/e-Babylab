@@ -1,6 +1,6 @@
 # CDI Instrument Package and Server-Side Calibration — Design
 
-Status: draft for review (2026-11-27)
+Status: approved (2026-11-27); implementation on hold
 
 ## Why
 
