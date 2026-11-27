@@ -75,7 +75,7 @@ The revamp is the moment to fix the method and simplify the workflow together.
 | A′ | Pre-built for all Wordbank instruments, hosted externally | Catalogue, hosting and rebuilds to maintain | Rejected: maintenance |
 | B | Built entirely on the server | R, `mirt`, a Redivis token and minutes of waiting on the server | Rejected |
 | D | Researcher runs a Docker image that also calibrates | Exact, but requires Docker (admin rights, licences) and ties packages to a scoring version | Superseded by D′ |
-| **D′** | **Researcher runs an R script (Docker optional); server calibrates on upload** | Researchers need only R, as today. The server always calibrates with its own scoring code, can recalibrate stored instruments after a scoring change, and supports any test length. Cost: a background job and ~1 min of CPU per instrument on 4 cores | **Chosen** |
+| **D′** | **Researcher runs an R script (Docker optional); server calibrates on upload** | Researchers need only R, as today. The server always calibrates with its own scoring code, can recalibrate stored instruments after a scoring change, and supports any test length. Cost: a background worker and a few CPU-minutes per instrument | **Chosen** |
 
 ## Design
 
@@ -156,9 +156,12 @@ Runs in the background after upload, and on the "Recalibrate" admin action.
 5. **Store** the calibration (`test_length, sex, age, alpha, beta`) and quality rows, tagged with
    `SCORING_VERSION`. Set the instrument's status to `ready`, or to `failed` with the error.
 
-**Worker** *(design call)*: `django-q2` using the existing Postgres database as its broker, so no Redis, run as
-one extra service in `docker-compose.yml` and `docker-compose.dev.yml`. A synchronous management command
-(`calibrate_instrument <id>`) does the same work for tests and manual runs.
+**Worker** *(decided)*: Django 6's built-in Tasks API (`django.tasks`: `@task`, `.enqueue()`) with the
+`django-tasks` database backend (the API's reference backend), so the queue lives in the existing Postgres, with no
+Redis or Celery. One extra service in `docker-compose.yml` and `docker-compose.dev.yml` runs `manage.py db_worker`.
+Tests use Django's built-in `ImmediateBackend`, so they need no worker. A synchronous management command
+(`calibrate_instrument <id>`) runs the same task for manual use. Confirm during planning that the current
+`django-tasks` release supports the project's Django and Postgres versions.
 
 **Status**: `calibrating` → `ready` / `failed`. Only `ready` instruments appear in the experiment dropdown.
 
@@ -225,7 +228,7 @@ image), upload the package, and wait for "ready". Remove `generateInstrumentFile
 ## Left to the builder
 
 - Storage of package contents (related tables vs JSON fields), and model/migration details.
-- Worker wiring and retry policy, and how the dropdown shows `calibrating`/`failed`.
+- Retry policy, and how the dropdown shows `calibrating`/`failed`.
 - Admin layout for upload, quality and warnings.
 - Exact R script arguments and logging; Docker image tag scheme.
 - Fixture subset size.
