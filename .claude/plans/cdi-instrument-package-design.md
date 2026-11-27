@@ -43,6 +43,8 @@ The revamp is the moment to fix the method and simplify the workflow together.
 - Changing item selection or the θ estimator. With corrected norms, ML vs WLE makes no practical difference
   (held-out r within ±.006).
 - The browser port of the CAT. Its reference cases should be regenerated from the new scoring once this lands.
+- Fixing late-talker overestimation (see Decisions); v1 documents it as a known limitation.
+- Migrating existing 14-file instruments (see Decisions).
 
 ## Anti-goals (failure even if it works)
 
@@ -228,13 +230,14 @@ image), upload the package, and wait for "ready". Remove `generateInstrumentFile
 - Exact R script arguments and logging; Docker image tag scheme.
 - Fixture subset size.
 
-## Open questions for the owner
+## Decisions
 
-1. **Existing instruments.** Servers already have 14-file instruments that running experiments use. Convert them,
-   keep a read-only legacy path, or drop them as part of the revamp? Conversion can't produce packed answers (they
-   aren't in the old files), so converted instruments couldn't be calibrated; they would keep the old
-   `bmin`/`slope` scoring.
-2. **Late talkers.** Children with unusually small vocabularies for their age (e.g. 36-month-olds with < 300 words)
-   are overestimated, because the "doesn't produce" norms are extrapolated where ≤ 5 children don't produce a word.
-   Include a fix in v1 (pool adjacent ages for sparse cells in the script), or ship v1 and handle it in a later
-   script version?
+1. **Existing 14-file instruments are dropped** in the revamp. The migration removes the old `Instrument` fields and
+   rows. Experiments that pointed at them keep their data (`CdiResult`, stored estimates) but have no instrument
+   until one is chosen again. The release notes must say this, and admins should re-add the instruments they use
+   before upgrading running studies.
+2. **Late talkers are a later fix.** v1 ships without it. Planned for a later script version: for sparse "doesn't
+   produce" cells (≤ 5 children), pool adjacent ages (and/or sexes) instead of extrapolating the smoothing curve.
+   This is also expected to help WG at 8–10 months, where the sparse side is the children who *do* know a word.
+   Because the server keeps the answers, a new script version just means re-uploading a package; nothing else
+   changes.
