@@ -1,7 +1,8 @@
 # Tests for src/experiments/static/experiments/build_cdi_instrument.R.
 #
-# Runs the builder on the tiny synthetic export in tests/r/fixture_export (200 children, ages 20-21,
-# 10 words; word 10 is answered "yes" by every child) and checks the package it writes.
+# Runs the builder on the tiny synthetic export in tests/r/fixture_export and checks the package it
+# writes. The export has 10 words (word 10 is answered "yes" by every child) and children aged 20, 21
+# and 23 months (50 per sex), plus 2 per sex at 22 months: too few to fit, so 22 is left out.
 #
 # Usage (from the repository root): Rscript tests/r/test_build_cdi_instrument.R
 
@@ -41,7 +42,8 @@ keys <- c("language", "form", "measure", "n_words", "max_total", "ages", "wordba
 stopifnot("instrument.json has every key" = all(keys %in% names(meta)))
 stopifnot(meta$language == "Test", meta$form == "WS", meta$measure == "production")
 stopifnot(meta$wordbank_retrieved == "2026-11-27", meta$script_version == "1")
-stopifnot(identical(as.integer(meta$ages), c(20L, 21L)), meta$n_children == 200)
+stopifnot("too-thin ages are left out" =
+            identical(as.integer(meta$ages), c(20L, 21L, 23L)), meta$n_children == 300)
 
 words <- read_csv(path("words.csv"), show_col_types = FALSE)
 irt <- read_csv(path("irt.csv"), show_col_types = FALSE)
@@ -59,7 +61,7 @@ stopifnot("IRT for every word and fit" =
             nrow(irt) == 18, setequal(irt$fit, c("all", "train")), all(is.finite(irt$a)), all(is.finite(irt$b)))
 
 grid <- expand.grid(fit = c("all", "train"), word_id = words$word_id, sex = c("Female", "Male"),
-                    age = c(20, 21), response = c(0, 1), stringsAsFactors = FALSE)
+                    age = c(20, 21, 23), response = c(0, 1), stringsAsFactors = FALSE)
 stopifnot("norms for every fit x word x sex x age x response" =
             nrow(norms) == nrow(grid),
           nrow(inner_join(grid, norms, by = c("fit", "word_id", "sex", "age", "response"))) == nrow(grid))
@@ -79,6 +81,7 @@ for (s in c("Female", "Male")) for (r in c(0, 1)) {
 }
 
 stopifnot("both splits present" = setequal(children$split, c("train", "test")))
+stopifnot("children at left-out ages aren't packaged" = !(22 %in% children$age))
 share <- children %>% group_by(age, sex) %>% summarise(p = mean(split == "train"), n = n(), .groups = "drop")
 stopifnot("80% training share per age x sex" = all(abs(share$p - 0.8) <= 1 / share$n + 0.05))
 stopifnot("split seed recorded" = meta$split_seed == 1)
