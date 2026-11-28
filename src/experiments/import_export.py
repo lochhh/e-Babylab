@@ -21,6 +21,7 @@ from .models import (
     BlockItem,
     ConsentQuestion,
     Experiment,
+    Instrument,
     ListItem,
     OuterBlockItem,
     Question,
@@ -209,22 +210,42 @@ OLD_INSTRUMENT_WARNING = (
 )
 
 
-def _import_instrument(request: HttpRequest, data: bytes, info: dict) -> int:
-    """Return the pk of the bundled instrument, registering it if it's new here."""
+def _build_label(instrument: Any) -> str:
+    return f"{instrument} (script version {instrument.script_version})"
+
+
+def _import_instrument(
+    request: HttpRequest, data: bytes, info: dict
+) -> tuple[int, list[str]]:
+    """Return the bundled instrument's pk, registering it if it's new here.
+
+    Also returns warnings naming other builds of the same CDI on this server.
+    """
     try:
         package = cdi_package.read_package(data)
     except cdi_package.PackageError as exc:
         raise ValueError(f"The bundled CDI instrument can't be used: {exc}") from exc
     existing = cdi_package.find_registered(package)
     if existing:
-        return existing.pk
+        return existing.pk, []
     if not request.user.has_perm("experiments.add_instrument"):
         raise ValueError(
             "This experiment uses a CDI instrument that isn't on this server, and"
             " you don't have permission to add instruments."
         )
     filename = os.path.basename(info["zip_path"])
-    return cdi_package.register(data, filename, info.get("max_length")).pk
+    language, form, measure, *_ = package.identity
+    others = list(
+        Instrument.objects.filter(language=language, form=form, measure=measure)
+    )
+    instrument = cdi_package.register(data, filename, info.get("max_length"))
+    warnings = [
+        f"Another build of this CDI is already on this server: {_build_label(other)}."
+        f" This experiment uses the build it was exported with:"
+        f" {_build_label(instrument)}."
+        for other in others
+    ]
+    return instrument.pk, warnings
 
 
 def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
@@ -280,9 +301,10 @@ def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
         new_instr_pk = None
         package_info = raw.get("instrument_package")
         if package_info:
-            new_instr_pk = _import_instrument(
+            new_instr_pk, instrument_warnings = _import_instrument(
                 request, zip_file.read(package_info["zip_path"]), package_info
             )
+            warnings += instrument_warnings
         elif "instrument" in raw:
             warnings.append(OLD_INSTRUMENT_WARNING)
 
