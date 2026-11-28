@@ -9,6 +9,7 @@ import dataclasses
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -17,7 +18,7 @@ from django.tasks import task
 from django.utils import timezone
 
 from . import cat
-from .package import SEXES, Package
+from .package import SEXES, Fit, Package, Sex
 
 logger = logging.getLogger(__name__)
 
@@ -210,7 +211,7 @@ def assess_quality(
 
 
 def simulate_modes(
-    package: Package, fit: str, rows: np.ndarray, max_length: int
+    package: Package, fit: Fit, rows: np.ndarray, max_length: int
 ) -> np.ndarray:
     """Run the adaptive test on packaged children and record the mode after each item.
 
@@ -234,7 +235,8 @@ def simulate_modes(
     modes = np.zeros((len(rows), max_length), dtype=int)
     for k, i in enumerate(rows):
         items, responses = cat.simulate_test(bank, cohort.answers[i], max_length)
-        cell = (str(cohort.sex[i]), int(cohort.age[i]))
+        # validation guarantees Female/Male
+        cell = (cast(Sex, str(cohort.sex[i])), int(cohort.age[i]))
         modes[k] = cat.modes_after_each_item(
             norms[cell], items, responses, package.max_total
         )
