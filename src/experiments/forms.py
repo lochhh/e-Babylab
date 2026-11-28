@@ -213,6 +213,27 @@ class QuestionInlineFormSet(models.BaseInlineFormSet):
             )
         super().__init__(*args, **kwargs)
 
+    def clean(self):
+        """Require age and sex questions when the experiment administers a CDI.
+
+        CDI estimates depend on the participant's age and sex, so both must be asked.
+        """
+        super().clean()
+        if not self.instance.instrument_id:
+            return
+        asked = {
+            form.cleaned_data.get("question_type")
+            for form in self.forms
+            if form.cleaned_data
+            and not form.cleaned_data.get("DELETE")
+            and form.cleaned_data.get("required")
+        }
+        if not {Question.AGE, Question.SEX} <= asked:
+            raise ValidationError(
+                "Experiments with a CDI instrument need a required age and a required"
+                " sex question, to compute CDI estimates."
+            )
+
 
 class ExperimentForm(forms.ModelForm):
     """Provides the multi-select fields containing a list of all existing groups."""
