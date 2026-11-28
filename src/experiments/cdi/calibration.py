@@ -353,13 +353,29 @@ def calibrate_instrument(instrument_id: int) -> None:
         status=Instrument.CALIBRATING, error="", calibration_started=timezone.now()
     )
     instrument = rows.get()
+    # A current calibration still serves the lengths it covers if extending fails.
+    calibrated_length = (
+        max(instrument.instrumentcalibration_set.values_list("length", flat=True))
+        if instrument.method_revision == cat.METHOD_REVISION
+        and instrument.instrumentcalibration_set.exists()
+        else None
+    )
     try:
         fits, quality = run_calibration(
             cdi_package.load(instrument), instrument.max_length
         )
     except Exception as exc:
         logger.exception("Calibrating instrument %s failed", instrument_id)
-        rows.update(status=Instrument.FAILED, error=str(exc) or type(exc).__name__)
+        reason = str(exc) or type(exc).__name__
+        if calibrated_length:
+            rows.update(
+                status=Instrument.READY,
+                max_length=calibrated_length,
+                error=f"Extending the calibration to {instrument.max_length} items"
+                f" failed: {reason}",
+            )
+        else:
+            rows.update(status=Instrument.FAILED, error=reason)
         return
     with transaction.atomic():
         instrument.instrumentcalibration_set.all().delete()
