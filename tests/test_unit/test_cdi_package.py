@@ -157,6 +157,20 @@ def test_decode_puts_first_word_in_the_highest_bit():
         (_edit_line("children.csv", lambda line: _set_column(line, 1, "30")), "ages"),
         (_edit_line("irt.csv", lambda line: _set_column(line, 2, "x")), "IRT"),
         (_edit_line("norms.csv", lambda line: _set_column(line, 5, "x")), "mean"),
+        (_edit_line("words.csv", lambda line: "word_id,label\n", 0), "column 'word'"),
+        (_edit_line("words.csv", lambda line: _set_column(line, 0, "abc")), "word_id"),
+        (_edit_meta(n_words="731"), "n_words must be a whole number"),
+        (_edit_meta(ages=22), "ages must be a list"),
+        (_edit_meta(language=5), "language must be text"),
+        (_edit_meta(wordbank_retrieved="27/11/2026"), "YYYY-MM-DD"),
+        (
+            _edit_line("irt.csv", lambda line: '"' + line),
+            "can't be read",
+        ),
+        (
+            _edit_line("children.csv", lambda line: _set_column(line, 1, "abc")),
+            "can't be read",
+        ),
     ],
     ids=[
         "missing-member",
@@ -182,6 +196,14 @@ def test_decode_puts_first_word_in_the_highest_bit():
         "child-age-outside",
         "non-numeric-irt",
         "non-numeric-mean",
+        "missing-column",
+        "non-integer-word-id",
+        "n-words-as-text",
+        "ages-not-a-list",
+        "language-not-text",
+        "bad-retrieved-date",
+        "unparseable-csv",
+        "non-numeric-age",
     ],
 )
 def test_read_package_rejects(fixture_package_bytes, edit, message):
