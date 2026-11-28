@@ -1,0 +1,342 @@
+"""Read and validate CDI instrument packages (``.cdi.zip``).
+
+Packages are built by ``build_cdi_instrument.R``.
+"""
+
+import hashlib
+import io
+import json
+import zipfile
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .cat import Norms
+
+MEMBERS = ("instrument.json", "words.csv", "children.csv", "norms.csv", "irt.csv")
+META_KEYS = (
+    "language",
+    "form",
+    "measure",
+    "n_words",
+    "max_total",
+    "ages",
+    "wordbank_retrieved",
+    "n_children",
+    "script_version",
+    "data_hash",
+    "split_seed",
+)
+FITS = ("all", "train")
+SEXES = ("Female", "Male")
+MIN_WORDS = 5
+
+
+class PackageError(ValueError):
+    """A package that can't be used, with every problem found."""
+
+    def __init__(self, problems: list[str]):
+        """Store the problems and join them into the message.
+
+        Args:
+            problems: One human-readable sentence per problem.
+
+        """
+        self.problems = list(problems)
+        super().__init__(" ".join(self.problems))
+
+
+@dataclass(frozen=True, eq=False)
+class Cohort:
+    """The packaged Wordbank children, one entry per child, answers in word order."""
+
+    data_id: np.ndarray
+    age: np.ndarray
+    sex: np.ndarray
+    total: np.ndarray
+    split: np.ndarray
+    answers: np.ndarray
+
+
+@dataclass(frozen=True, eq=False)
+class Package:
+    """A validated instrument package."""
+
+    meta: dict[str, Any]
+    word_ids: tuple[int, ...]
+    words: tuple[str, ...]
+    ages: tuple[int, ...]
+    cohort: Cohort
+    norm_arrays: dict[tuple[str, str, int], tuple[np.ndarray, np.ndarray]]
+    irt_arrays: dict[str, tuple[np.ndarray, np.ndarray]]
+
+    @property
+    def n_words(self) -> int:
+        """Number of words in the instrument."""
+        return len(self.word_ids)
+
+    @property
+    def max_total(self) -> int:
+        """Highest possible full-CDI score: every word item on the form."""
+        return int(self.meta["max_total"])
+
+    @property
+    def identity(self) -> tuple[str, str, str, str, str]:
+        """(language, form, measure, data_hash, script_version) of this build."""
+        m = self.meta
+        return (
+            m["language"],
+            m["form"],
+            m["measure"],
+            m["data_hash"],
+            str(m["script_version"]),
+        )
+
+    def norms(self, fit: str, sex: str, age: int) -> Norms:
+        """Return the norms for one fit, sex and age.
+
+        Args:
+            fit: ``"all"`` or ``"train"``.
+            sex: ``"Female"`` or ``"Male"``.
+            age: Age in months, within ``ages``.
+
+        Returns:
+            The per-word norms, in word order.
+
+        """
+        i = self.ages.index(age)
+        yes_mean, yes_sd = self.norm_arrays[(fit, sex, 1)]
+        no_mean, no_sd = self.norm_arrays[(fit, sex, 0)]
+        return Norms(yes_mean[i], yes_sd[i], no_mean[i], no_sd[i])
+
+    def irt(self, fit: str) -> tuple[np.ndarray, np.ndarray]:
+        """Return the 2PL discrimination and difficulty parameters, in word order.
+
+        Args:
+            fit: ``"all"`` or ``"train"``.
+
+        Returns:
+            Arrays ``(a, b)``.
+
+        """
+        return self.irt_arrays[fit]
+
+
+def encode_answers(bits: np.ndarray) -> str:
+    """Pack 0/1 answers into a hex string, first word in the highest bit.
+
+    Args:
+        bits: One 0/1 value per word, in word order.
+
+    Returns:
+        ``ceil(len(bits) / 4)`` lowercase hex digits.
+
+    """
+    n = len(bits)
+    padded = np.zeros(-(-n // 8) * 8, dtype=np.uint8)
+    padded[:n] = bits
+    return np.packbits(padded).tobytes().hex()[: -(-n // 4)]
+
+
+def decode_answers(hex_str: str, n_words: int) -> np.ndarray:
+    """Unpack a hex answer string into 0/1 answers.
+
+    Args:
+        hex_str: Hex digits as written by the builder.
+        n_words: Number of words to return.
+
+    Returns:
+        A ``uint8`` array of length ``n_words``.
+
+    """
+    raw = bytes.fromhex(hex_str + "0" * (len(hex_str) % 2))
+    return np.unpackbits(np.frombuffer(raw, dtype=np.uint8))[:n_words]
+
+
+def _read_csv(zf: zipfile.ZipFile, name: str, **kwargs: Any) -> pd.DataFrame:
+    return pd.read_csv(io.BytesIO(zf.read(name)), keep_default_na=False, **kwargs)
+
+
+def _check_meta(meta: dict[str, Any], problems: list[str]) -> None:
+    missing = [k for k in META_KEYS if k not in meta]
+    if missing:
+        raise PackageError([f"instrument.json is missing {', '.join(missing)}."])
+    if meta["form"] not in ("WS", "WG"):
+        problems.append(f"Form must be WS or WG, not {meta['form']!r}.")
+    if meta["measure"] not in ("production", "comprehension"):
+        problems.append(
+            f"Measure must be production or comprehension, not {meta['measure']!r}."
+        )
+    if meta["form"] == "WS" and meta["measure"] == "comprehension":
+        problems.append("WS forms only measure production, not comprehension.")
+    if meta["n_words"] < MIN_WORDS:
+        problems.append(f"An instrument needs at least {MIN_WORDS} words.")
+    if meta["max_total"] < meta["n_words"]:
+        problems.append("max_total can't be lower than n_words.")
+    ages = meta["ages"]
+    if not ages or ages != list(range(ages[0], ages[0] + len(ages))):
+        problems.append("Ages must be contiguous whole months.")
+
+
+def _norm_arrays(
+    norms: pd.DataFrame,
+    word_ids: list[int],
+    ages: list[int],
+    problems: list[str],
+) -> dict[tuple[str, str, int], tuple[np.ndarray, np.ndarray]]:
+    keys = ["fit", "sex", "response", "age", "word_id"]
+    norms = norms.drop_duplicates(keys).set_index(keys)
+    full = pd.MultiIndex.from_product([FITS, SEXES, [0, 1], ages, word_ids], names=keys)
+    norms = norms.reindex(full)
+    n_missing = int(norms["mean"].isna().sum())
+    if n_missing:
+        problems.append(
+            f"norms.csv is missing {n_missing} of {len(full)} cells"
+            " (fit x sex x response x age x word)."
+        )
+    sd = pd.to_numeric(norms["sd"], errors="coerce").to_numpy(float)
+    mean = pd.to_numeric(norms["mean"], errors="coerce").to_numpy(float)
+    present = ~norms["mean"].isna().to_numpy()
+    if not (np.isfinite(sd[present]) & (sd[present] > 0)).all():
+        problems.append("Every norm sd must be a positive number.")
+    if not np.isfinite(mean[present]).all():
+        problems.append("Every norm mean must be a number.")
+    shape = (len(ages), len(word_ids))
+    per_group = len(ages) * len(word_ids)
+    arrays = {}
+    for i, (fit, sex, response) in enumerate(
+        (f, s, r) for f in FITS for s in SEXES for r in (0, 1)
+    ):
+        part = slice(i * per_group, (i + 1) * per_group)
+        arrays[(fit, sex, response)] = (
+            mean[part].reshape(shape),
+            sd[part].reshape(shape),
+        )
+    return arrays
+
+
+def _irt_arrays(
+    irt: pd.DataFrame, word_ids: list[int], problems: list[str]
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    arrays = {}
+    for fit in FITS:
+        part = irt[irt["fit"] == fit].drop_duplicates("word_id").set_index("word_id")
+        missing = set(word_ids) - set(part.index)
+        if missing:
+            problems.append(
+                f"IRT parameters are missing for {len(missing)} word(s)"
+                f" in the {fit} fit."
+            )
+        part = part.reindex(word_ids)
+        a = pd.to_numeric(part["a"], errors="coerce").to_numpy(float)
+        b = pd.to_numeric(part["b"], errors="coerce").to_numpy(float)
+        if not missing and not (np.isfinite(a).all() and np.isfinite(b).all()):
+            problems.append(f"IRT parameters in the {fit} fit must be numbers.")
+        arrays[fit] = (a, b)
+    return arrays
+
+
+def _cohort(
+    cohort_df: pd.DataFrame,
+    n_words: int,
+    max_total: int,
+    ages: list[int],
+    problems: list[str],
+) -> Cohort:
+    digits = -(-n_words // 4)
+    answers_str = cohort_df["answers"].astype(str)
+    bad = int((answers_str.str.len() != digits).sum())
+    if bad:
+        problems.append(
+            f"The answers of {bad} child(ren) don't have {n_words} bits"
+            f" ({digits} hex digits)."
+        )
+        answers = np.zeros((len(cohort_df), n_words), dtype=np.uint8)
+    else:
+        answers = np.array([decode_answers(h, n_words) for h in answers_str])
+    splits = set(cohort_df["split"])
+    if not splits <= {"train", "test"} or len(splits) != 2:
+        problems.append(
+            "Children need both a train and a test split, and nothing else."
+        )
+    if not set(cohort_df["sex"]) <= set(SEXES):
+        problems.append("children.csv: the sex column must be Female or Male.")
+    if not set(cohort_df["age"]) <= set(ages):
+        problems.append("Every child's age must be one of the instrument's ages.")
+    if (cohort_df["total"] > max_total).any():
+        problems.append("A child's total is higher than max_total.")
+    return Cohort(
+        data_id=cohort_df["data_id"].to_numpy(int),
+        age=cohort_df["age"].to_numpy(int),
+        sex=cohort_df["sex"].to_numpy(str),
+        total=cohort_df["total"].to_numpy(int),
+        split=cohort_df["split"].to_numpy(str),
+        answers=answers,
+    )
+
+
+def read_package(data: bytes) -> Package:
+    """Parse and validate a ``.cdi.zip`` package.
+
+    Args:
+        data: The zip file's bytes.
+
+    Returns:
+        The parsed package.
+
+    Raises:
+        PackageError: Listing every problem found.
+
+    """
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise PackageError(["The file is not a valid .cdi.zip package."]) from exc
+    with zf:
+        missing = [m for m in MEMBERS if m not in zf.namelist()]
+        if missing:
+            raise PackageError([f"The package is missing {', '.join(missing)}."])
+        problems: list[str] = []
+        try:
+            meta = json.loads(zf.read("instrument.json"))
+        except json.JSONDecodeError as exc:
+            raise PackageError(["instrument.json isn't valid JSON."]) from exc
+        _check_meta(meta, problems)
+        words = _read_csv(zf, "words.csv", dtype={"word": str})
+        children_bytes = zf.read("children.csv")
+        children = _read_csv(zf, "children.csv", dtype={"answers": str})
+        norms = _read_csv(zf, "norms.csv")
+        irt = _read_csv(zf, "irt.csv")
+
+    word_ids = words["word_id"].astype(int).tolist()
+    if len(word_ids) != meta["n_words"]:
+        problems.append(
+            f"words.csv has {len(word_ids)} words but instrument.json"
+            f" says {meta['n_words']}."
+        )
+    if len(set(word_ids)) != len(word_ids):
+        problems.append("words.csv has a duplicate word id.")
+    if hashlib.sha256(children_bytes).hexdigest() != meta["data_hash"]:
+        problems.append("The data_hash in instrument.json doesn't match children.csv.")
+    if len(children) != meta["n_children"]:
+        problems.append(
+            f"children.csv has {len(children)} children but instrument.json"
+            f" says {meta['n_children']}."
+        )
+    ages = list(meta["ages"])
+    norm_arrays = _norm_arrays(norms, word_ids, ages, problems)
+    irt_arrays = _irt_arrays(irt, word_ids, problems)
+    cohort = _cohort(children, len(word_ids), meta["max_total"], ages, problems)
+    if problems:
+        raise PackageError(problems)
+    return Package(
+        meta=meta,
+        word_ids=tuple(word_ids),
+        words=tuple(words["word"]),
+        ages=tuple(ages),
+        cohort=cohort,
+        norm_arrays=norm_arrays,
+        irt_arrays=irt_arrays,
+    )
