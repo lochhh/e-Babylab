@@ -14,6 +14,7 @@ from ..models import (
     AnswerText,
     CdiResult,
     Experiment,
+    Instrument,
     InstrumentCalibration,
     ListItem,
     Question,
@@ -90,7 +91,16 @@ def _participant_age(subject_data):
     return round((subject_data.created.date() - dob).days / (365 / 12))
 
 
-def estimate_cdi(run_uuid):
+def _calibration_line(instrument, length, sex, age):
+    """Return the calibration line for this cell, if calibrated for this method."""
+    if instrument.method_revision != cat.METHOD_REVISION:
+        return None
+    return InstrumentCalibration.objects.filter(
+        instrument=instrument, length=length, sex=sex, age=age
+    ).first()
+
+
+def estimate_cdi(run_uuid, _recheck=False):
     """Score a participant's CDI answers and store the estimate, mode and flags.
 
     Ages outside the instrument's norms use the nearest age (flag
@@ -133,11 +143,7 @@ def estimate_cdi(run_uuid):
         package.norms("all", sex, norm_age), items, responses, package.max_total
     )
 
-    line = None
-    if instrument.method_revision == cat.METHOD_REVISION:
-        line = InstrumentCalibration.objects.filter(
-            instrument=instrument, length=experiment.num_words, sex=sex, age=norm_age
-        ).first()
+    line = _calibration_line(instrument, experiment.num_words, sex, norm_age)
     if line:
         estimate = cat.calibrated_estimate(
             mode, line.alpha, line.beta, package.max_total
@@ -152,6 +158,16 @@ def estimate_cdi(run_uuid):
     subject_data.cdi_flags = ",".join(flags)
     subject_data.save(update_fields=["cdi_estimate", "cdi_mode", "cdi_flags"])
     logger.info("CDI estimate: %s (mode %s, flags %s)", estimate, mode, flags)
+    # Calibration may have finished while this ran, after its re-score of pending
+    # participants: check again so this one isn't missed.
+    if (
+        line is None
+        and not _recheck
+        and Instrument.objects.filter(
+            pk=instrument.pk, method_revision=cat.METHOD_REVISION
+        ).exists()
+    ):
+        return estimate_cdi(run_uuid, _recheck=True)
     return estimate
 
 

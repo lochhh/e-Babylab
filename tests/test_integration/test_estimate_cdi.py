@@ -209,3 +209,55 @@ def test_rescoring_skips_participants_without_age(cdi_subject_factory, cdi_instr
     unscorable.refresh_from_db()
     assert scorable.cdi_estimate is not None
     assert unscorable.cdi_flags == "pending_calibration"
+
+
+@pytest.mark.django_db
+def test_estimate_rechecks_when_calibration_finishes_meanwhile(
+    cdi_subject_factory, monkeypatch
+):
+    """If calibration lands while a participant is scored, they aren't left pending."""
+    from experiments.cdi import run
+
+    subject = cdi_subject_factory([(k, True) for k in range(LENGTH)])
+    real_lookup = run._calibration_line
+    calls = []
+
+    def not_ready_yet(*args):
+        calls.append(args)
+        return None if len(calls) == 1 else real_lookup(*args)
+
+    monkeypatch.setattr(run, "_calibration_line", not_ready_yet)
+
+    estimate = estimate_cdi(subject.pk)
+
+    subject.refresh_from_db()
+    assert estimate is not None
+    assert "pending_calibration" not in subject.cdi_flags
+    assert len(calls) == 2
+
+
+@pytest.mark.django_db
+def test_rescoring_continues_after_an_unexpected_error(
+    cdi_subject_factory, cdi_instrument, monkeypatch
+):
+    """One participant failing to score doesn't leave the others pending."""
+    from experiments.cdi import run
+
+    answers = [(k, True) for k in range(LENGTH)]
+    broken, fine = cdi_subject_factory(answers), cdi_subject_factory(answers)
+    for subject in (broken, fine):
+        subject.cdi_flags = "pending_calibration"
+        subject.save()
+    real_estimate = run.estimate_cdi
+
+    def flaky(run_uuid):
+        if run_uuid == broken.pk:
+            raise RuntimeError("unreadable date of birth")
+        return real_estimate(run_uuid)
+
+    monkeypatch.setattr(run, "estimate_cdi", flaky)
+
+    calibrate_instrument.call(cdi_instrument.pk)
+
+    fine.refresh_from_db()
+    assert fine.cdi_estimate is not None
