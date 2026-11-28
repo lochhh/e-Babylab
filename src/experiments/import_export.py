@@ -16,6 +16,7 @@ from filer.models import Folder
 from filer.models.filemodels import File as FilerFile
 from filer.models.imagemodels import Image as FilerImage
 
+from .cdi import calibration
 from .cdi import package as cdi_package
 from .models import (
     BlockItem,
@@ -214,12 +215,40 @@ def _build_label(instrument: Any) -> str:
     return f"{instrument} (script version {instrument.script_version})"
 
 
+def _ensure_length(
+    request: HttpRequest, instrument: Any, num_words: int | None
+) -> list[str]:
+    """Extend a matched instrument's calibration to the experiment's test length.
+
+    Without permission to add instruments, only warn: estimates stay pending until
+    someone extends it.
+    """
+    calibrated = instrument.max_length
+    if not num_words or num_words <= calibrated:
+        return []
+    label = _build_label(instrument)
+    if not request.user.has_perm("experiments.add_instrument"):
+        return [
+            f"{label} is calibrated for up to {calibrated} items but this experiment"
+            f" uses {num_words}. Ask someone who can add instruments to extend it on"
+            " the instrument page; until then, CDI estimates stay pending."
+        ]
+    instrument.max_length = min(num_words, instrument.n_words)
+    instrument.save(update_fields=["max_length"])
+    calibration.queue_calibration(instrument)
+    return [
+        f"{label} was calibrated for up to {calibrated} items and this experiment"
+        f" uses {num_words}, so its calibration is being extended."
+    ]
+
+
 def _import_instrument(
-    request: HttpRequest, data: bytes, info: dict
+    request: HttpRequest, data: bytes, info: dict, num_words: int | None
 ) -> tuple[int, list[str]]:
     """Return the bundled instrument's pk, registering it if it's new here.
 
-    Also returns warnings naming other builds of the same CDI on this server.
+    Also returns warnings: other builds of the same CDI on this server, and a
+    calibration too short for the experiment's test length.
     """
     try:
         package = cdi_package.read_package(data)
@@ -227,7 +256,7 @@ def _import_instrument(
         raise ValueError(f"The bundled CDI instrument can't be used: {exc}") from exc
     existing = cdi_package.find_registered(package)
     if existing:
-        return existing.pk, []
+        return existing.pk, _ensure_length(request, existing, num_words)
     if not request.user.has_perm("experiments.add_instrument"):
         raise ValueError(
             "This experiment uses a CDI instrument that isn't on this server, and"
@@ -245,7 +274,7 @@ def _import_instrument(
         f" {_build_label(instrument)}."
         for other in others
     ]
-    return instrument.pk, warnings
+    return instrument.pk, warnings + _ensure_length(request, instrument, num_words)
 
 
 def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
@@ -302,7 +331,10 @@ def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
         package_info = raw.get("instrument_package")
         if package_info:
             new_instr_pk, instrument_warnings = _import_instrument(
-                request, zip_file.read(package_info["zip_path"]), package_info
+                request,
+                zip_file.read(package_info["zip_path"]),
+                package_info,
+                raw["experiment"][0]["fields"].get("num_words"),
             )
             warnings += instrument_warnings
         elif "instrument" in raw:
