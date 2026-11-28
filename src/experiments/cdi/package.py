@@ -76,12 +76,20 @@ class Package:
 
     @property
     def n_words(self) -> int:
-        """Number of words in the instrument."""
+        """Number of words the adaptive test can ask.
+
+        Can be lower than ``max_total``: the builder leaves out words that every child
+        (or no child) knows, since the IRT model can't fit them.
+        """
         return len(self.word_ids)
 
     @property
     def max_total(self) -> int:
-        """Highest possible full-CDI score: every word item on the form."""
+        """Highest possible full-CDI score: every word item on the form.
+
+        Wordbank totals count all of them, including any left out of ``n_words``, so
+        scores and estimates range over 0..max_total.
+        """
         return int(self.meta["max_total"])
 
     @property
