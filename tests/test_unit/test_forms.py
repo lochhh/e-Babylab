@@ -578,7 +578,6 @@ class TestExperimentForm:
             "recording_option": "NON",
             "general_onset": "0",
             "num_words": "25",
-            "assess_type": "COMP",
             "include_pause_page": True,
             "show_gaze_estimations": False,
             "typical_dev": True,
