@@ -83,3 +83,23 @@ All secrets and DB config come from `.env`.
 - **`src/static/`** — `collectstatic` output, gitignored via `src/static/**`. Never edit or commit files here; they are overwritten at deploy time.
 
 When editing frontend JS, always work in `src/experiments/static/experiments/js/`, not `src/static/`.
+
+## Pull requests
+Keep titles short and verb-first (e.g. "Pin GitHub Actions to commit SHAs"). Keep descriptions concise, using these sections in this order and dropping any that don't apply:
+
+```markdown
+## Summary
+<1–2 short paragraphs: what the PR does and why>
+
+## Changes
+**Item 1**
+- what changed and why
+
+## Behaviour changes to note
+- what existing users, researchers or contributors will notice (report columns, file names, flows, CI)
+
+## Bug fixes
+- only bugs that already existed on `main`, each saying what went wrong before
+```
+
+No "Generated with Claude Code" footer. Show the draft for review. Never run `gh pr create` or `gh pr edit`.
