@@ -906,6 +906,8 @@ class SubjectDataAdmin(
         "resolution_w",
         "resolution_h",
         "cdi_estimate",
+        "cdi_mode",
+        "cdi_flags",
     )
     ordering = (
         "experiment",

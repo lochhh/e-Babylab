@@ -2148,3 +2148,11 @@ class TestRecordingOptionChange:
 def test_eye_off_text(counts, text):
     """Plurals are correct and zero parts are omitted."""
     assert eye_off_text(*counts, past=True) == text
+
+
+def test_subject_data_admin_shows_cdi_scoring(subject_data_admin):
+    """The participant page shows the CDI estimate with its mode and flags."""
+    fields = subject_data_admin.readonly_fields
+
+    assert fields.index("cdi_mode") == fields.index("cdi_estimate") + 1
+    assert fields.index("cdi_flags") == fields.index("cdi_mode") + 1

@@ -944,3 +944,36 @@ def test_pause_row_sharing_trial_number_keeps_unique(
     qs, unique = rep._get_trial_results(sd)
     assert unique is True
     assert pause in qs
+
+
+@pytest.mark.django_db
+def test_subject_worksheet_reports_the_cdi_scoring(
+    monkeypatch, tmp_path, cdi_subject_factory
+):
+    """The participant sheet names the instrument and lists mode, flags and answers.
+
+    Two items that share a word are both kept, the second labelled with its item id.
+    """
+    from experiments.models import CdiResult
+
+    subject = cdi_subject_factory(answers=[(0, True), (1, False)])
+    subject.cdi_estimate, subject.cdi_mode = 120.5, 118
+    subject.cdi_flags = "age_out_of_range"
+    subject.save()
+    CdiResult.objects.create(
+        subject=subject, given_label="mamma", word_id=11, response=True
+    )
+    CdiResult.objects.create(
+        subject=subject, given_label="mamma", word_id=12, response=False
+    )
+
+    rep = make_reporter(monkeypatch, tmp_path, subject.experiment)
+    data = rep.create_subject_worksheet(subject).data
+
+    assert data["CDI instrument"] == str(subject.experiment.instrument)
+    assert (data["CDI estimate"], data["CDI mode"]) == (120.5, 118)
+    assert data["CDI flags"] == "age_out_of_range"
+    assert data["mamma"] is True
+    assert data["mamma [12]"] is False
+    keys = list(data)
+    assert keys.index("CDI mode") == keys.index("CDI estimate") + 1
