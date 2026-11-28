@@ -47,7 +47,17 @@ INSTALLED_APPS = [
     "tinymce",
     "easy_thumbnails",
     "filer",
+    "django_tasks_db",
 ]
+
+# Background tasks (CDI calibration) are queued in the database
+# and run by `manage.py db_worker`.
+TASKS = {
+    "default": {
+        "BACKEND": "django_tasks_db.DatabaseBackend",
+        "QUEUES": ["default"],
+    }
+}
 
 SESSION_ENGINE = "django.contrib.sessions.backends.db"
 

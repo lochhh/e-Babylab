@@ -56,6 +56,20 @@ class TestSettings:
             monkeypatch.delenv("DJANGO_ENV", raising=False)
             importlib.reload(s)
 
+    def test_tasks_use_the_database_backend(self):
+        """Background tasks are queued in the database and run by db_worker."""
+        import config.settings as s
+
+        assert "django_tasks_db" in s.INSTALLED_APPS
+        assert s.TASKS["default"]["BACKEND"] == "django_tasks_db.DatabaseBackend"
+
+    def test_tests_run_tasks_immediately(self, settings):
+        """The test session swaps in the immediate backend, so no worker is needed."""
+        assert (
+            settings.TASKS["default"]["BACKEND"]
+            == "django.tasks.backends.immediate.ImmediateBackend"
+        )
+
     def test_secret_key_is_non_empty_string(self):
         """SECRET_KEY is always a non-empty string (env var or default)."""
         import config.settings as s

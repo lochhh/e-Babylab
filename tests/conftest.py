@@ -11,6 +11,15 @@ from filer.models.filemodels import File as FilerFile
 from experiments import models as exp_models
 
 
+def pytest_configure(config):
+    """Run background tasks inline, so tests need no worker."""
+    from django.conf import settings
+
+    settings.TASKS = {
+        "default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"}
+    }
+
+
 @pytest.fixture(autouse=True)
 def _captcha_disabled_by_default(settings):
     """Disable CAPTCHA unless a test opts in via override_settings.

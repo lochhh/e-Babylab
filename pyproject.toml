@@ -32,6 +32,7 @@ dependencies = [
 	"tqdm>=4.64.0",
 	"requests",
 	"altcha",
+	"django-tasks-db>=0.13.0",
 ]
 
 [tool.ruff]
