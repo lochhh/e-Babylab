@@ -1,8 +1,11 @@
 """Fixtures for experiments app tests."""
 
 import datetime
+import io
+import json
 import pathlib
 import uuid
+import zipfile
 
 import pytest
 from django.contrib.auth.models import Group, User
@@ -13,12 +16,18 @@ from experiments import models as exp_models
 
 
 def pytest_configure(config):
-    """Run background tasks inline, so tests need no worker."""
+    """Run background tasks inline, so tests need no worker.
+
+    Django may already have built the task backend (importing the admin defines a task),
+    so announce the change to reset it, as override_settings would.
+    """
     from django.conf import settings
+    from django.core.signals import setting_changed
 
     settings.TASKS = {
         "default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"}
     }
+    setting_changed.send(sender=None, setting="TASKS", value=settings.TASKS, enter=True)
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +109,52 @@ def cdi_instrument(
         )
         instrument.refresh_from_db()
         return instrument
+
+
+@pytest.fixture
+def package_variant(fixture_package_bytes):
+    """The fixture package with another script version: a new build to register."""
+
+    def _variant(script_version="variant"):
+        src = zipfile.ZipFile(io.BytesIO(fixture_package_bytes))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as dst:
+            for name in src.namelist():
+                content = src.read(name)
+                if name == "instrument.json":
+                    meta = json.loads(content)
+                    meta["script_version"] = script_version
+                    content = json.dumps(meta).encode()
+                dst.writestr(name, content)
+        return buf.getvalue()
+
+    return _variant
+
+
+@pytest.fixture
+def instrument_row_factory(db):
+    """Create package-style Instrument rows (no package file) with given fields."""
+
+    def _create(**fields):
+        values = {
+            "instr_name": "Norwegian WS production",
+            "language": "Norwegian",
+            "form": "WS",
+            "measure": "production",
+            "data_hash": uuid.uuid4().hex * 2,
+            "script_version": "1",
+            "n_words": 731,
+            "age_min": 22,
+            "age_max": 24,
+            "wordbank_retrieved": datetime.date(2026, 11, 27),
+            "max_length": 10,
+            "status": exp_models.Instrument.READY,
+            "method_revision": 1,
+        }
+        values.update(fields)
+        return exp_models.Instrument.objects.create(**values)
+
+    return _create
 
 
 CDI_PARTICIPATION_DATE = datetime.datetime(2026, 6, 12, 12, 0, tzinfo=datetime.UTC)

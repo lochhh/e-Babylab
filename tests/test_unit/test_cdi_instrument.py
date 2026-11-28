@@ -1,9 +1,5 @@
 """Tests for package-based instruments: model rules, registration, calibration task."""
 
-import datetime
-import io
-import json
-import zipfile
 from types import SimpleNamespace
 
 import pytest
@@ -12,26 +8,6 @@ from django.db.models import ProtectedError
 from experiments.cdi import calibration, cat
 from experiments.cdi import package as cdi_package
 from experiments.models import Instrument, InstrumentCalibration, InstrumentQuality
-
-
-def _instrument(**fields):
-    values = {
-        "instr_name": "Norwegian WS production",
-        "language": "Norwegian",
-        "form": "WS",
-        "measure": "production",
-        "data_hash": "a" * 64,
-        "script_version": "1",
-        "n_words": 731,
-        "age_min": 22,
-        "age_max": 24,
-        "wordbank_retrieved": datetime.date(2026, 11, 27),
-        "max_length": 10,
-        "status": Instrument.READY,
-        "method_revision": cat.METHOD_REVISION,
-    }
-    values.update(fields)
-    return Instrument.objects.create(**values)
 
 
 @pytest.mark.parametrize(
@@ -55,21 +31,25 @@ def _instrument(**fields):
         "already-calibrating",
     ],
 )
-def test_needs_calibration(db, status, revision, requested, expected):
+def test_needs_calibration(
+    instrument_row_factory, status, revision, requested, expected
+):
     """Recalibration runs only after a failure, a revision change or a longer test."""
-    instrument = _instrument(status=status, method_revision=revision)
+    instrument = instrument_row_factory(status=status, method_revision=revision)
 
     assert instrument.needs_calibration(requested) is expected
 
 
-def test_str_names_language_form_measure_and_wordbank_month(db):
+def test_str_names_language_form_measure_and_wordbank_month(instrument_row_factory):
     """Instruments are named by language, form, measure and Wordbank month."""
-    assert str(_instrument()) == "Norwegian WS production · Wordbank 2026-11"
+    assert str(instrument_row_factory()) == "Norwegian WS production · Wordbank 2026-11"
 
 
-def test_deleting_a_used_instrument_is_blocked(db, experiment_factory):
+def test_deleting_a_used_instrument_is_blocked(
+    instrument_row_factory, experiment_factory
+):
     """An instrument that an experiment uses can't be deleted."""
-    instrument = _instrument()
+    instrument = instrument_row_factory()
     experiment = experiment_factory()
     experiment.instrument = instrument
     experiment.save()
@@ -78,9 +58,9 @@ def test_deleting_a_used_instrument_is_blocked(db, experiment_factory):
         instrument.delete()
 
 
-def test_warned_lengths(db):
+def test_warned_lengths(instrument_row_factory):
     """Lengths with a quality warning or a flagged cell are warned lengths."""
-    instrument = _instrument()
+    instrument = instrument_row_factory()
     for length, flags in ((5, ""), (7, "small_cell")):
         InstrumentCalibration.objects.create(
             instrument=instrument,
@@ -141,13 +121,13 @@ def test_register_rejects_a_duplicate(db, cdi_instrument, fixture_package_bytes)
     ("requested", "expected"), [(None, 50), (12, 12), (5000, None)]
 )
 def test_register_caps_max_length(
-    db, monkeypatch, fixture_package_bytes, requested, expected
+    db, monkeypatch, package_variant, requested, expected
 ):
     """max_length defaults to 50 and is capped at the number of words."""
     monkeypatch.setattr(
         calibration, "calibrate_instrument", SimpleNamespace(enqueue=lambda pk: None)
     )
-    data = _as_new_build(fixture_package_bytes)
+    data = package_variant()
 
     instrument = cdi_package.register(data, "copy.cdi.zip", requested)
 
@@ -155,7 +135,7 @@ def test_register_caps_max_length(
     assert instrument.status == Instrument.CALIBRATING
 
 
-def test_calibration_failure_is_recorded(db, monkeypatch, fixture_package_bytes):
+def test_calibration_failure_is_recorded(db, monkeypatch, package_variant):
     """A failed calibration leaves the instrument failed, with the error."""
 
     def boom(package, max_length):
@@ -163,9 +143,7 @@ def test_calibration_failure_is_recorded(db, monkeypatch, fixture_package_bytes)
 
     monkeypatch.setattr(calibration, "run_calibration", boom)
 
-    instrument = cdi_package.register(
-        _as_new_build(fixture_package_bytes), "copy.cdi.zip", 6
-    )
+    instrument = cdi_package.register(package_variant(), "copy.cdi.zip", 6)
 
     instrument.refresh_from_db()
     assert instrument.status == Instrument.FAILED
@@ -176,18 +154,3 @@ def test_load_parses_each_instrument_once(db, cdi_instrument):
     """Loading an instrument's package is cached per process."""
     assert cdi_package.load(cdi_instrument) is cdi_package.load(cdi_instrument)
     assert cdi_package.load(cdi_instrument).n_words == cdi_instrument.n_words
-
-
-def _as_new_build(data):
-    """The fixture with another script version, so it registers as a new build."""
-    src = zipfile.ZipFile(io.BytesIO(data))
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as dst:
-        for name in src.namelist():
-            content = src.read(name)
-            if name == "instrument.json":
-                meta = json.loads(content)
-                meta["script_version"] = "test"
-                content = json.dumps(meta).encode()
-            dst.writestr(name, content)
-    return buf.getvalue()

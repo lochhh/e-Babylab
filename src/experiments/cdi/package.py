@@ -386,7 +386,31 @@ def load(instrument) -> Package:
     return _load(instrument.pk, instrument.package.name)
 
 
-def register(data: bytes, filename: str, max_length: int | None = None):
+def find_registered(package: Package):
+    """Return the registered instrument for this package's build, if any.
+
+    Args:
+        package: A parsed package.
+
+    Returns:
+        The :class:`~experiments.models.Instrument`, or ``None``.
+
+    """
+    from ..models import Instrument
+
+    language, form, measure, data_hash, script_version = package.identity
+    return Instrument.objects.filter(
+        language=language,
+        form=form,
+        measure=measure,
+        data_hash=data_hash,
+        script_version=script_version,
+    ).first()
+
+
+def register(
+    data: bytes, filename: str, max_length: int | None = None, instrument=None
+):
     """Validate a package, register it as a new instrument and queue its calibration.
 
     Args:
@@ -394,6 +418,7 @@ def register(data: bytes, filename: str, max_length: int | None = None):
         filename: Name to store the package under.
         max_length: Longest test length to calibrate (default 50), capped at the
             number of words.
+        instrument: An unsaved instrument to fill in (e.g. the admin's), else new.
 
     Returns:
         The new :class:`~experiments.models.Instrument`, ``calibrating``.
@@ -409,35 +434,30 @@ def register(data: bytes, filename: str, max_length: int | None = None):
     from .calibration import MIN_LENGTH, calibrate_instrument
 
     package = read_package(data)
-    language, form, measure, data_hash, script_version = package.identity
-    existing = Instrument.objects.filter(
-        language=language,
-        form=form,
-        measure=measure,
-        data_hash=data_hash,
-        script_version=script_version,
-    ).first()
+    existing = find_registered(package)
     if existing:
         raise DuplicatePackageError(existing)
+    language, form, measure, data_hash, script_version = package.identity
     meta = package.meta
-    instrument = Instrument(
-        instr_name=f"{language} {form} {measure}",
-        language=language,
-        form=form,
-        measure=measure,
-        n_words=package.n_words,
-        age_min=package.ages[0],
-        age_max=package.ages[-1],
-        wordbank_retrieved=datetime.date.fromisoformat(meta["wordbank_retrieved"]),
-        n_children=len(package.cohort.total),
-        script_version=script_version,
-        data_hash=data_hash,
-        split_seed=meta["split_seed"],
-        max_length=max(
-            MIN_LENGTH, min(max_length or DEFAULT_MAX_LENGTH, package.n_words)
-        ),
-        status=Instrument.CALIBRATING,
+    instrument = instrument or Instrument()
+    instrument.instr_name = f"{language} {form} {measure}"
+    instrument.language = language
+    instrument.form = form
+    instrument.measure = measure
+    instrument.n_words = package.n_words
+    instrument.age_min = package.ages[0]
+    instrument.age_max = package.ages[-1]
+    instrument.wordbank_retrieved = datetime.date.fromisoformat(
+        meta["wordbank_retrieved"]
     )
+    instrument.n_children = len(package.cohort.total)
+    instrument.script_version = script_version
+    instrument.data_hash = data_hash
+    instrument.split_seed = meta["split_seed"]
+    instrument.max_length = max(
+        MIN_LENGTH, min(max_length or DEFAULT_MAX_LENGTH, package.n_words)
+    )
+    instrument.status = Instrument.CALIBRATING
     instrument.package.save(filename, ContentFile(data), save=False)
     instrument.save()
     calibrate_instrument.enqueue(instrument.pk)

@@ -7,10 +7,17 @@ from django.db import models, transaction
 from django.db.models import Q
 from django.forms import BaseInlineFormSet, ModelForm, Script, Textarea
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils.html import format_html, format_html_join
 
+from .cdi import calibration
+from .cdi import package as cdi_package
 from .flowchart import list_flowchart
-from .forms import ExperimentForm, QuestionInlineFormSet
+from .forms import (
+    ExperimentForm,
+    InstrumentChangeForm,
+    InstrumentUploadForm,
+    QuestionInlineFormSet,
+)
 from .models import (
     AnswerInteger,
     AnswerRadio,
@@ -121,9 +128,15 @@ CALIBRATION_HELP_TEXT = " ".join(
 )
 
 INSTRUMENT_HELP_TEXT = format_html(
-    "<p>To generate the required .csv files, download and run this"
-    ' <a href="{url_rscript}">R script</a>.',
-    url_rscript="/static/experiments/generateInstrumentFiles.r",
+    "<p>To add an instrument:</p><ol>"
+    '<li>Get a <a href="https://redivis.com">Redivis</a> API token with data read'
+    " scopes (data.metadata and data) and set it as REDIVIS_API_TOKEN.</li>"
+    '<li>Download and run this <a href="{url_rscript}">R script</a> with the'
+    " language, form and measure. It writes a .cdi.zip package.</li>"
+    "<li>Upload the package here.</li>"
+    '<li>Wait for the status to show "ready" (calibration takes a few minutes).</li>'
+    "</ol>",
+    url_rscript="/static/experiments/build_cdi_instrument.R",
 )
 
 
@@ -609,7 +622,141 @@ class ConsentQuestionInline(admin.StackedInline):
 
 
 class InstrumentAdmin(admin.ModelAdmin):
-    """Admin for CDI instrument definitions."""
+    """Admin for CDI instruments: upload a package, see its quality, recalibrate."""
+
+    list_display = ("__str__", "status", "max_length", "method_revision")
+    actions = ("recalibrate",)
+    QUALITY_LENGTHS = (10, 25, 50)
+    DETAILS = (
+        "status",
+        "error",
+        "language",
+        "form",
+        "measure",
+        "n_words",
+        "age_min",
+        "age_max",
+        "wordbank_retrieved",
+        "n_children",
+        "script_version",
+        "data_hash",
+        "method_revision",
+        "package",
+    )
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        """Upload a package when adding; only extend max_length when changing."""
+        kwargs["form"] = InstrumentChangeForm if obj else InstrumentUploadForm
+        return super().get_form(request, obj, change, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        """Show the upload fields, or the package details, quality and max_length."""
+        if obj is None:
+            return [(None, {"fields": ("package_file", "max_length")})]
+        return [
+            (None, {"fields": (*self.DETAILS, "max_length")}),
+            ("Quality", {"fields": ("quality_table", "flagged_cells")}),
+        ]
+
+    def get_readonly_fields(self, request, obj=None):
+        """Everything but max_length is fixed by the package."""
+        if obj is None:
+            return ()
+        return (*self.DETAILS, "quality_table", "flagged_cells")
+
+    def save_model(self, request, obj, form, change):
+        """Register an uploaded package, or recalibrate after raising max_length."""
+        if not change:
+            cdi_package.register(
+                form.package_bytes,
+                form.cleaned_data["package_file"].name,
+                form.cleaned_data["max_length"],
+                instrument=obj,
+            )
+            return
+        if "max_length" in form.changed_data:
+            obj.status = Instrument.CALIBRATING
+            obj.save()
+            calibration.calibrate_instrument.enqueue(obj.pk)
+            return
+        obj.save()
+
+    @admin.display(description="Held-out quality")
+    def quality_table(self, obj):
+        """Accuracy on held-out children by test length and age, sexes pooled."""
+        lengths = sorted(
+            {
+                n
+                for n in (*self.QUALITY_LENGTHS, obj.max_length)
+                if n and n <= obj.max_length
+            }
+        )
+        rows = obj.instrumentquality_set.filter(
+            length__in=lengths, sex__isnull=True
+        ).order_by("length", "age")
+        if not rows:
+            return "Not calibrated yet."
+
+        def cell(row):
+            r = "-" if row.r is None else f"{row.r:.2f}"
+            return (
+                f"{row.length} items",
+                "all" if row.age is None else f"{row.age} months",
+                row.n,
+                r,
+                f"{row.rmse:.0f}",
+                f"{row.age_only_rmse:.0f}",
+                "⚠️" if row.warning else "",
+            )
+
+        body = format_html_join(
+            "", "<tr>{}</tr>", ((self._cells(cell(r)),) for r in rows)
+        )
+        return format_html(
+            "<table><thead><tr><th>Test</th><th>Age</th><th>Children</th><th>r</th>"
+            "<th>RMSE</th><th>Age-only RMSE</th><th></th></tr></thead>"
+            "<tbody>{}</tbody></table>"
+            "<p>⚠️: r below .9, or RMSE at least 80% of guessing from age and sex.</p>",
+            body,
+        )
+
+    @staticmethod
+    def _cells(values):
+        return format_html_join("", "<td>{}</td>", ((v,) for v in values))
+
+    @admin.display(description="Calibration cells with few children")
+    def flagged_cells(self, obj):
+        """List cells fitted on fewer than 20 children, or borrowed from another age."""
+        cells = obj.instrumentcalibration_set.exclude(flags="").order_by(
+            "length", "sex", "age"
+        )
+        if not cells:
+            return "None."
+        return format_html_join(
+            "",
+            "<div>{} items, {}, {} months: {} children ({})</div>",
+            ((c.length, c.sex, c.age, c.n, c.flags.replace(",", ", ")) for c in cells),
+        )
+
+    @admin.action(description="Recalibrate selected instruments")
+    def recalibrate(self, request, queryset):
+        """Queue calibration where something has changed; skip the rest."""
+        queued, skipped = [], []
+        for instrument in queryset:
+            if instrument.needs_calibration():
+                calibration.calibrate_instrument.enqueue(instrument.pk)
+                queued.append(str(instrument))
+            else:
+                skipped.append(str(instrument))
+        if queued:
+            self.message_user(request, f"Recalibration queued: {', '.join(queued)}.")
+        if skipped:
+            self.message_user(
+                request,
+                f"Skipped, nothing changed since the last calibration: "
+                f"{', '.join(skipped)}.",
+                messages.WARNING,
+            )
 
     def render_change_form(self, request, context, *args, **kwargs):
         """Inject instrument help text into the change form context."""

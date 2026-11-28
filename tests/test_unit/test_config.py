@@ -65,10 +65,14 @@ class TestSettings:
 
     def test_tests_run_tasks_immediately(self, settings):
         """The test session swaps in the immediate backend, so no worker is needed."""
+        from django.tasks import task_backends
+        from django.tasks.backends.immediate import ImmediateBackend
+
         assert (
             settings.TASKS["default"]["BACKEND"]
             == "django.tasks.backends.immediate.ImmediateBackend"
         )
+        assert isinstance(task_backends["default"], ImmediateBackend)
 
     def test_secret_key_is_non_empty_string(self):
         """SECRET_KEY is always a non-empty string (env var or default)."""
