@@ -1,22 +1,12 @@
-"""Adaptive short CDI-IRT administration."""
+"""Participant-facing views for the adaptive short CDI, and its scoring."""
 
 import datetime
-import json
 import logging
-from io import StringIO
 
-import numpy as np
-import pandas as pd
-from catsim import ItemBank
-from catsim.estimation import NumericalSearchEstimator
-from catsim.initialization import FixedPointInitializer
-from catsim.irt import inf_hpc, max_info_hpc
-from catsim.selection import MaxInfoSelector
 from django.http import HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template import RequestContext, Template
 from django.urls import reverse
-from scipy.stats import norm
 
 from ..forms import VocabularyChecklistForm
 from ..models import (
@@ -24,26 +14,22 @@ from ..models import (
     AnswerText,
     CdiResult,
     Experiment,
+    InstrumentCalibration,
     ListItem,
     Question,
     SubjectData,
 )
 from ..views import proceed_to_experiment
+from . import cat
+from . import package as cdi_package
 
 logger = logging.getLogger(__name__)
 
-_SK_ALL_WORDS = "all_words"
-_SK_ITEM_PARAMS = "item_params"
 _SK_ADMINISTERED_ITEMS = "administered_items"
 _SK_IRT_RUN = "irt_run"
 _SK_EST_THETA = "est_theta"
 _SK_WORDS = "words"
 _SK_RESPONSES = "responses"
-
-
-def sort_items(item_params):
-    """Return ndarray of indices of items sorted by maximum item information."""
-    return (-inf_hpc(max_info_hpc(item_params), item_params)).argsort()
 
 
 def _resolve_context(run_uuid):
@@ -61,148 +47,114 @@ def _render_cdi_page(request, experiment, subject_data, form):
     return HttpResponse(t.render(c))
 
 
+def _item_bank(instrument):
+    package = cdi_package.load(instrument)
+    return package, cat.make_item_bank(*package.irt("all"))
+
+
+def _participant_sex(subject_data, experiment):
+    """Map the participant's sex answer to the package's Female/Male.
+
+    The sex question's first choice means female and the second male.
+    """
+    answer = AnswerRadio.objects.filter(
+        subject_data=subject_data, question__question_type="sex"
+    ).first()
+    choices = (
+        Question.objects.filter(experiment=experiment, question_type="sex")
+        .first()
+        .choices
+    )
+    female = next(c.strip() for c in choices.split(",") if c.strip())
+    return "Female" if answer.body.strip().lower() == female.lower() else "Male"
+
+
+def _participant_age(subject_data):
+    """Return the participant's age in whole months on the day they took part."""
+    dob = datetime.date.fromisoformat(
+        AnswerText.objects.filter(
+            subject_data=subject_data, question__question_type="age"
+        )
+        .first()
+        .body
+    )
+    return round((subject_data.created.date() - dob).days / (365 / 12))
+
+
 def estimate_cdi(run_uuid):
-    """Compute CDI estimates based on Mayor and Mani (2019)."""
+    """Score a participant's CDI answers and store the estimate, mode and flags.
+
+    Ages outside the instrument's norms use the nearest age (flag
+    ``age_out_of_range``). Without a calibration for the current method revision, the
+    estimate stays empty (flag ``pending_calibration``) until calibration finishes.
+
+    Args:
+        run_uuid: The participant's SubjectData id.
+
+    Returns:
+        The estimate, or ``None`` while calibration is pending.
+
+    """
     subject_data, experiment = _resolve_context(run_uuid)
     instrument = experiment.instrument
+    package = cdi_package.load(instrument)
+    sex = _participant_sex(subject_data, experiment)
+    age = _participant_age(subject_data)
+    flags = []
+    norm_age = min(max(age, package.ages[0]), package.ages[-1])
+    if norm_age != age:
+        flags.append("age_out_of_range")
 
-    estimate = 0
-    # get the latest response for duplicate (i.e., modified) responses
-    cdi_results = (
-        CdiResult.objects.filter(subject=run_uuid)
-        .order_by("given_label", "-id")
-        .distinct("given_label")
+    # the latest answer to each word counts
+    latest = (
+        CdiResult.objects.filter(subject=run_uuid, word_id__isnull=False)
+        .order_by("word_id", "-id")
+        .distinct("word_id")
+    )
+    index = {word_id: i for i, word_id in enumerate(package.word_ids)}
+    answered = [
+        (index[r.word_id], int(bool(r.response))) for r in latest if r.word_id in index
+    ]
+    items = [item for item, _ in answered]
+    responses = [response for _, response in answered]
+    mode = cat.mode(
+        package.norms("all", sex, norm_age), items, responses, package.max_total
     )
 
-    try:
-        # parse instrument word list
-        words_df = pd.read_csv(instrument.words_list.file.path, encoding="utf-8-sig")
-        all_words = dict(zip(words_df["word"], words_df["word_id"], strict=True))
-
-        # get child's age and sex
-        dob = datetime.date.fromisoformat(
-            (
-                AnswerText.objects.filter(
-                    subject_data=subject_data, question__question_type="age"
-                ).first()
-            ).body
+    line = None
+    if instrument.method_revision == cat.METHOD_REVISION:
+        line = InstrumentCalibration.objects.filter(
+            instrument=instrument, length=experiment.num_words, sex=sex, age=norm_age
+        ).first()
+    if line:
+        estimate = cat.calibrated_estimate(
+            mode, line.alpha, line.beta, package.max_total
         )
-        age = round(((subject_data.created.date() - dob).days) / (365 / 12))
-        sex = (
-            AnswerRadio.objects.filter(
-                subject_data=subject_data, question__question_type="sex"
-            ).first()
-        ).body
-        choices = (
-            Question.objects.filter(experiment=experiment, question_type="sex").first()
-        ).choices
-        choices = list(filter(None, [x.strip() for x in choices.split(",")]))
+        flags += [flag for flag in line.flags.split(",") if flag]
+    else:
+        estimate = None
+        flags.append("pending_calibration")
 
-        # get lookup files for child's sex; choices[0] = female, choices[1] = male
-        prefix = "f" if sex.strip().lower() == choices[0].lower() else "m"
-        lm_np_mean = pd.read_csv(getattr(instrument, f"{prefix}_lm_np_mean").file.path)
-        lm_np_sd = pd.read_csv(getattr(instrument, f"{prefix}_lm_np_sd").file.path)
-        lm_p_mean = pd.read_csv(getattr(instrument, f"{prefix}_lm_p_mean").file.path)
-        lm_p_sd = pd.read_csv(getattr(instrument, f"{prefix}_lm_p_sd").file.path)
-        bmin = pd.read_csv(getattr(instrument, f"{prefix}_bmin").file.path)
-        slope = pd.read_csv(getattr(instrument, f"{prefix}_slope").file.path)
-
-        instr_num_words = len(lm_np_mean.index)
-        basis = np.ones(instr_num_words + 1)
-        min_score = np.ones(instr_num_words + 1)
-        max_score = np.ones(instr_num_words + 1)
-        x_values = np.arange(instr_num_words + 1)
-
-        for cr in cdi_results:
-            # retrieve row number via word_id
-            # assume row numbers are the same across all data files
-            word_idx = lm_np_mean[
-                lm_np_mean["word_id"] == all_words.get(cr.given_label)
-            ].index[0]
-            if cr.response:  # if can produce/comprehend word
-                basis = basis + np.log(
-                    norm.pdf(
-                        x_values,
-                        loc=lm_p_mean.at[word_idx, str(age)],
-                        scale=lm_p_sd.at[word_idx, str(age)],
-                    )
-                )
-            else:  # cannot produce/comprehend word
-                basis = basis + np.log(
-                    norm.pdf(
-                        x_values,
-                        loc=lm_np_mean.at[word_idx, str(age)],
-                        scale=lm_np_sd.at[word_idx, str(age)],
-                    )
-                )
-            min_score = min_score + np.log(
-                norm.pdf(
-                    x_values,
-                    loc=lm_np_mean.at[word_idx, str(age)],
-                    scale=lm_np_sd.at[word_idx, str(age)],
-                )
-            )
-            max_score = max_score + np.log(
-                norm.pdf(
-                    x_values,
-                    loc=lm_p_mean.at[word_idx, str(age)],
-                    scale=lm_p_sd.at[word_idx, str(age)],
-                )
-            )
-
-        b = int(np.argmax(basis)) + 1
-        estimate = (b - bmin.at[0, str(age)]) / slope.at[0, str(age)]
-
-        # store CDI estimate in subject_data
-        subject_data.cdi_estimate = estimate
-        subject_data.save()
-
-    except KeyError as e:
-        logger.exception("Failed to estimate CDI score: " + str(e))
-        raise
-    logger.info("CDI estimate: " + str(estimate))
+    subject_data.cdi_estimate = estimate
+    subject_data.cdi_mode = mode
+    subject_data.cdi_flags = ",".join(flags)
+    subject_data.save(update_fields=["cdi_estimate", "cdi_mode", "cdi_flags"])
+    logger.info("CDI estimate: %s (mode %s, flags %s)", estimate, mode, flags)
     return estimate
 
 
 def cdi_run(request, run_uuid):
     """Administer a CDI-IRT adaptive vocabulary checklist."""
     subject_data, experiment = _resolve_context(run_uuid)
-    instrument = experiment.instrument
-
-    try:
-        # parse instrument word list
-        all_words = pd.read_csv(instrument.words_list.file.path, encoding="utf-8-sig")[
-            "word"
-        ].tolist()
-        request.session[_SK_ALL_WORDS] = json.dumps(all_words)
-
-        # get IRT parameters
-        item_params = pd.read_csv(instrument.irt_params.file.path)
-        item_params = item_params.iloc[:, 1:5]
-        request.session[_SK_ITEM_PARAMS] = item_params.reset_index().to_json(
-            orient="records"
-        )
-
-        # administer first item
-        administered_items = sort_items(item_params.to_numpy())[0:1,].tolist()
-        request.session[_SK_ADMINISTERED_ITEMS] = administered_items
-        irt_run = 0
-        request.session[_SK_IRT_RUN] = irt_run
-        request.session[_SK_EST_THETA] = FixedPointInitializer(
-            -5
-        ).initialize()  # start low, assume all poor learners
-        words = [all_words[administered_items[irt_run]]]
-        request.session[_SK_WORDS] = words
-        request.session[_SK_RESPONSES] = []
-
-        form = VocabularyChecklistForm(word=words[irt_run])
-    except KeyError as e:
-        logger.exception("Failed to generate CDI item: " + str(e))
-        return HttpResponseRedirect(
-            reverse("experiments:experimentError", args=(run_uuid,))
-        )
-    else:
-        return _render_cdi_page(request, experiment, subject_data, form)
+    package, bank = _item_bank(experiment.instrument)
+    first = cat.first_item(bank)
+    request.session[_SK_ADMINISTERED_ITEMS] = [first]
+    request.session[_SK_IRT_RUN] = 0
+    request.session[_SK_EST_THETA] = cat.START_THETA
+    request.session[_SK_WORDS] = [package.words[first]]
+    request.session[_SK_RESPONSES] = []
+    form = VocabularyChecklistForm(word=package.words[first])
+    return _render_cdi_page(request, experiment, subject_data, form)
 
 
 def cdi_submit(request, run_uuid):
@@ -213,93 +165,54 @@ def cdi_submit(request, run_uuid):
     current_word = words[irt_run]
     form = VocabularyChecklistForm(request.POST, word=current_word)
 
-    # store current response as CdiResult and add to request.responses
     if form.is_valid():
+        package = cdi_package.load(experiment.instrument)
+        item = request.session.get(_SK_ADMINISTERED_ITEMS)[irt_run]
+        response = bool(form.cleaned_data[f"word_{current_word}"])
+        CdiResult.objects.create(
+            subject=subject_data,
+            given_label=current_word,
+            word_id=package.word_ids[item],
+            response=response,
+        )
         responses = request.session.get(_SK_RESPONSES)
-        logger.debug(f"form.cleaned_data: {form.cleaned_data}")
-        for key, value in form.cleaned_data.items():
-            if key.startswith("word_"):
-                CdiResult.objects.create(
-                    subject=subject_data, given_label=key[5:], response=value
-                )
-                responses.append(int(value))
+        responses.append(int(response))
         request.session[_SK_RESPONSES] = responses
         request.session.modified = True
-        # count unique items
         count_unique = (
             CdiResult.objects.filter(subject=run_uuid)
-            .order_by("given_label")
-            .distinct("given_label")
+            .order_by("word_id")
+            .distinct("word_id")
             .count()
         )
-        logger.info(f"unique count: {count_unique}")
         if count_unique < experiment.num_words:
             request.session[_SK_IRT_RUN] = irt_run + 1
-            # generate subsequent item
             return cdi_generate_next_item(request, run_uuid)
-        else:  # proceed to experiment or end page
-            try:
-                estimate_cdi(run_uuid)
-            except KeyError:
-                return HttpResponseRedirect(
-                    reverse("experiments:experimentError", args=(run_uuid,))
-                )
-            if ListItem.objects.filter(experiment=experiment):
-                return proceed_to_experiment(experiment, run_uuid)
-            else:
-                return HttpResponseRedirect(
-                    reverse("experiments:experimentEnd", args=(run_uuid,))
-                )
+        estimate_cdi(run_uuid)
+        if ListItem.objects.filter(experiment=experiment):
+            return proceed_to_experiment(experiment, run_uuid)
+        return HttpResponseRedirect(
+            reverse("experiments:experimentEnd", args=(run_uuid,))
+        )
     return _render_cdi_page(request, experiment, subject_data, form)
 
 
 def cdi_generate_next_item(request, run_uuid):
     """Generate and render the next adaptive CDI test item."""
     subject_data, experiment = _resolve_context(run_uuid)
-
-    try:
-        # estimate and update theta
-        irt_run = request.session.get(_SK_IRT_RUN)
-        item_params = request.session.get(_SK_ITEM_PARAMS)
-        item_params = (
-            pd.read_json(StringIO(item_params), orient="records")
-            .iloc[:, 1:5]
-            .to_numpy()
-        )
-        administered_items = request.session.get(_SK_ADMINISTERED_ITEMS)
-        responses = request.session.get(_SK_RESPONSES)
-        est_theta = request.session.get(_SK_EST_THETA)
-        est_theta = NumericalSearchEstimator(method="bounded").estimate(
-            item_bank=ItemBank(item_params),
-            administered_items=administered_items,
-            response_vector=np.array(responses, dtype=bool),
-            est_theta=est_theta,
-        )
-        request.session[_SK_EST_THETA] = est_theta
-        words = request.session.get(_SK_WORDS)
-        all_words = json.loads(request.session.get(_SK_ALL_WORDS))
-        logger.info(f"est theta: {est_theta}")
-
-        if np.isinf(est_theta):
-            # generate IRT subsequent 'initial' items
-            administered_items = sort_items(item_params)[0 : 1 + irt_run,].tolist()
-            request.session[_SK_ADMINISTERED_ITEMS] = administered_items
-        else:
-            # generate new items
-            item_index = MaxInfoSelector().select(
-                item_bank=ItemBank(item_params),
-                administered_items=administered_items,
-                est_theta=est_theta,
-            )
-            administered_items.append(item_index.tolist())
-            request.session[_SK_ADMINISTERED_ITEMS] = administered_items
-        words.append(all_words[administered_items[irt_run]])
-        request.session[_SK_WORDS] = words
-        form = VocabularyChecklistForm(word=words[irt_run])
-    except KeyError as e:
-        logger.exception("Failed to generate cdi item: " + str(e))
-        return HttpResponseRedirect(
-            reverse("experiments:experimentError", args=(run_uuid,))
-        )
-    else:
-        return _render_cdi_page(request, experiment, subject_data, form)
+    package, bank = _item_bank(experiment.instrument)
+    administered = request.session.get(_SK_ADMINISTERED_ITEMS)
+    item, theta = cat.next_item(
+        bank,
+        administered,
+        request.session.get(_SK_RESPONSES),
+        request.session.get(_SK_EST_THETA),
+    )
+    administered.append(item)
+    words = request.session.get(_SK_WORDS)
+    words.append(package.words[item])
+    request.session[_SK_ADMINISTERED_ITEMS] = administered
+    request.session[_SK_EST_THETA] = theta
+    request.session[_SK_WORDS] = words
+    form = VocabularyChecklistForm(word=package.words[item])
+    return _render_cdi_page(request, experiment, subject_data, form)

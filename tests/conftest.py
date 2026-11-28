@@ -1,5 +1,6 @@
 """Fixtures for experiments app tests."""
 
+import datetime
 import pathlib
 import uuid
 
@@ -99,6 +100,83 @@ def cdi_instrument(
         )
         instrument.refresh_from_db()
         return instrument
+
+
+CDI_PARTICIPATION_DATE = datetime.datetime(2026, 6, 12, 12, 0, tzinfo=datetime.UTC)
+
+
+@pytest.fixture
+def cdi_subject_factory(db, user, cdi_instrument):
+    """Create a CDI participant with age and sex answers and CDI results.
+
+    ``answers`` are (item index, response) pairs for the fixture instrument's words.
+    ``age`` is in months on the participation date.
+    """
+    from experiments.cdi import package as cdi_package
+
+    package = cdi_package.load(cdi_instrument)
+
+    def _create(
+        answers=(),
+        age=23,
+        sex="female",
+        choices="female, male",
+        num_words=10,
+        with_list=False,
+    ):
+        experiment = exp_models.Experiment.objects.create(
+            user=user, exp_name="cdi", instrument=cdi_instrument, num_words=num_words
+        )
+        listitem = experiment.listitem_set.create(list_name="L1")
+        if not with_list:
+            listitem.delete()
+            listitem = None
+        subject = exp_models.SubjectData.objects.create(
+            id=str(uuid.uuid4()),
+            experiment=experiment,
+            listitem=listitem,
+            participant_id=1,
+        )
+        exp_models.SubjectData.objects.filter(pk=subject.pk).update(
+            created=CDI_PARTICIPATION_DATE
+        )
+        subject.refresh_from_db()
+        dob = CDI_PARTICIPATION_DATE.date() - datetime.timedelta(
+            days=round(age * 365 / 12)
+        )
+        for position, (question_type, text, answer_model, body) in enumerate(
+            [
+                (
+                    exp_models.Question.AGE,
+                    "Date of birth",
+                    exp_models.AnswerText,
+                    dob.isoformat(),
+                ),
+                (exp_models.Question.SEX, "Sex", exp_models.AnswerRadio, sex),
+            ],
+            start=1,
+        ):
+            question = exp_models.Question.objects.create(
+                experiment=experiment,
+                text=text,
+                question_type=question_type,
+                choices=choices if question_type == exp_models.Question.SEX else "",
+                required=True,
+                position=position,
+            )
+            answer_model.objects.create(
+                question=question, subject_data=subject, body=body
+            )
+        for item, response in answers:
+            exp_models.CdiResult.objects.create(
+                subject=subject,
+                given_label=package.words[item],
+                word_id=package.word_ids[item],
+                response=response,
+            )
+        return subject
+
+    return _create
 
 
 _NORWEGIAN_WS = pathlib.Path(__file__).parent / "data" / "norwegian-ws-production"
