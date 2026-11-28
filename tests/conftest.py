@@ -137,7 +137,6 @@ def instrument_row_factory(db):
 
     def _create(**fields):
         values = {
-            "instr_name": "Norwegian WS production",
             "language": "Norwegian",
             "form": "WS",
             "measure": "production",
@@ -234,25 +233,6 @@ def cdi_subject_factory(db, user, cdi_instrument):
     return _create
 
 
-_NORWEGIAN_WS = pathlib.Path(__file__).parent / "data" / "norwegian-ws-production"
-_NORWEGIAN_WS_FILES = {
-    "words_list": "word_list-norwegian-ws-production.csv",
-    "irt_params": "irt_parameters-norwegian-ws.csv",
-    "f_lm_np_mean": "np_m-female-norwegian-ws.csv",
-    "f_lm_np_sd": "np_sd-female-norwegian-ws.csv",
-    "f_lm_p_mean": "p_m-female-norwegian-ws.csv",
-    "f_lm_p_sd": "p_sd-female-norwegian-ws.csv",
-    "f_bmin": "bmin-female-norwegian-ws.csv",
-    "f_slope": "slope-female-norwegian-ws.csv",
-    "m_lm_np_mean": "np_m-male-norwegian-ws.csv",
-    "m_lm_np_sd": "np_sd-male-norwegian-ws.csv",
-    "m_lm_p_mean": "p_m-male-norwegian-ws.csv",
-    "m_lm_p_sd": "p_sd-male-norwegian-ws.csv",
-    "m_bmin": "bmin-male-norwegian-ws.csv",
-    "m_slope": "slope-male-norwegian-ws.csv",
-}
-
-
 def _make_filer_file(filename):
     """Create a minimal filer File object for tests that don't read file content."""
     f = FilerFile(original_filename=filename)
@@ -280,53 +260,6 @@ def user(db):
 def group(db):
     """Create a basic Group for tests that require group membership."""
     return Group.objects.create(name="testgroup")
-
-
-@pytest.fixture(scope="session")
-def real_instrument(django_db_setup, django_db_blocker, _tmp_media):
-    """Instrument backed by the real Norwegian WS production CSV files.
-
-    Session-scoped: the instrument row and its filer files are created once
-    and reused across all tests. No test mutates this fixture.
-    """
-    with django_db_blocker.unblock():
-
-        def _filer(csv_filename):
-            content = (_NORWEGIAN_WS / csv_filename).read_bytes()
-            f = FilerFile(original_filename=csv_filename)
-            f.file.save(csv_filename, ContentFile(content), save=True)
-            return f
-
-        return exp_models.Instrument.objects.create(
-            instr_name="norwegian-ws-prod",
-            **{field: _filer(csv) for field, csv in _NORWEGIAN_WS_FILES.items()},
-        )
-
-
-@pytest.fixture
-def instrument_factory(db):
-    """Create simple Instrument instances with placeholder filer File objects."""
-
-    def _create(instr_name="instr1"):
-        return exp_models.Instrument.objects.create(
-            instr_name=instr_name,
-            words_list=_make_filer_file("words.csv"),
-            irt_params=_make_filer_file("irt.csv"),
-            f_lm_np_mean=_make_filer_file("f_np_mean.csv"),
-            f_lm_np_sd=_make_filer_file("f_np_sd.csv"),
-            f_lm_p_mean=_make_filer_file("f_p_mean.csv"),
-            f_lm_p_sd=_make_filer_file("f_p_sd.csv"),
-            f_bmin=_make_filer_file("f_bmin.csv"),
-            f_slope=_make_filer_file("f_slope.csv"),
-            m_lm_np_mean=_make_filer_file("m_np_mean.csv"),
-            m_lm_np_sd=_make_filer_file("m_np_sd.csv"),
-            m_lm_p_mean=_make_filer_file("m_p_mean.csv"),
-            m_lm_p_sd=_make_filer_file("m_p_sd.csv"),
-            m_bmin=_make_filer_file("m_bmin.csv"),
-            m_slope=_make_filer_file("m_slope.csv"),
-        )
-
-    return _create
 
 
 @pytest.fixture

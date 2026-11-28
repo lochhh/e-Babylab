@@ -89,7 +89,6 @@ def test_post_migrate_requeues_outdated_calibrations(monkeypatch):
 
     def make(name, status, revision, data_hash="b" * 64):
         return Instrument.objects.create(
-            instr_name=name,
             language=name,
             form="WS",
             measure="production",

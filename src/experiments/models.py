@@ -63,7 +63,6 @@ class Instrument(models.Model):
     STATUSES = ((CALIBRATING, "calibrating"), (READY, "ready"), (FAILED, "failed"))
     MEASURES = (("production", "production"), ("comprehension", "comprehension"))
 
-    instr_name = models.CharField("instrument name", max_length=200)
     package = models.FileField(upload_to="instruments/", blank=True)
     language = models.CharField(max_length=100, blank=True)
     form = models.CharField(max_length=2, blank=True)
@@ -86,144 +85,6 @@ class Instrument(models.Model):
     method_revision = models.PositiveIntegerField(
         "calibrated with method revision", null=True, blank=True
     )
-    words_list = FilerFileField(
-        null=True,
-        blank=False,
-        related_name="instrument_words_list",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    irt_params = FilerFileField(
-        verbose_name="IRT parameters",
-        null=True,
-        blank=False,
-        related_name="instrument_irt_params",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_np_mean = FilerFileField(
-        verbose_name="NP: M (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_np_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_np_sd = FilerFileField(
-        verbose_name="NP: SD (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_np_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_p_mean = FilerFileField(
-        verbose_name="P: M (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_p_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_p_sd = FilerFileField(
-        verbose_name="P: SD (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_p_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_bmin = FilerFileField(
-        verbose_name="BMin (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_bmin",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_slope = FilerFileField(
-        verbose_name="Slope (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_slope",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_np_mean = FilerFileField(
-        verbose_name="NP: M (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_np_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_np_sd = FilerFileField(
-        verbose_name="NP: SD (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_np_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_p_mean = FilerFileField(
-        verbose_name="P: M (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_p_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_p_sd = FilerFileField(
-        verbose_name="P: SD (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_p_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_bmin = FilerFileField(
-        verbose_name="BMin (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_bmin",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_slope = FilerFileField(
-        verbose_name="Slope (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_slope",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-
-    _CSV_FILE_FIELDS: ClassVar[list[str]] = [
-        "words_list",
-        "irt_params",
-        "f_lm_np_mean",
-        "f_lm_np_sd",
-        "f_lm_p_mean",
-        "f_lm_p_sd",
-        "f_bmin",
-        "f_slope",
-        "m_lm_np_mean",
-        "m_lm_np_sd",
-        "m_lm_p_mean",
-        "m_lm_p_sd",
-        "m_bmin",
-        "m_slope",
-    ]
-
-    def clean(self):
-        """Validate that all file fields reference .csv files."""
-        errors = {}
-        for field_name in self._CSV_FILE_FIELDS:
-            _validate_file_extension(
-                getattr(self, field_name), {".csv"}, field_name, errors
-            )
-        if errors:
-            raise ValidationError(errors)
 
     class Meta:
         """One row per build of an instrument."""
@@ -231,15 +92,12 @@ class Instrument(models.Model):
         constraints: ClassVar = [
             models.UniqueConstraint(
                 fields=["language", "form", "measure", "data_hash", "script_version"],
-                condition=~Q(data_hash=""),
                 name="unique_instrument_build",
             )
         ]
 
     def __str__(self):
         """Return e.g. "Norwegian WS production · Wordbank 2026-11"."""
-        if not self.data_hash:
-            return self.instr_name
         return (
             f"{self.language} {self.form} {self.measure}"
             f" · Wordbank {self.wordbank_retrieved:%Y-%m}"
