@@ -52,7 +52,16 @@ class PackageError(ValueError):
 
 @dataclass(frozen=True, eq=False)
 class Cohort:
-    """The packaged Wordbank children, one entry per child, answers in word order."""
+    """The packaged Wordbank children: each field is an array over the children.
+
+    Attributes:
+        data_id: Wordbank administration id.
+        age: Age in months.
+        sex: ``"Female"`` or ``"Male"``.
+        total: Full-CDI score (0..``max_total``).
+        split: ``"train"`` or ``"test"``, fixed by the builder's seed.
+        answers: 0/1 answers, shape ``(n_children, n_words)``, columns in word order.
+    """
 
     data_id: np.ndarray
     age: np.ndarray
@@ -64,7 +73,19 @@ class Cohort:
 
 @dataclass(frozen=True, eq=False)
 class Package:
-    """A validated instrument package."""
+    """A validated instrument package.
+
+    Attributes:
+        meta: The contents of ``instrument.json``.
+        word_ids: Wordbank item ids; their order is the word order used everywhere.
+        words: The word shown to parents for each item, in word order.
+        ages: Ages in months that have norms, sorted; there may be gaps.
+        cohort: The packaged Wordbank children.
+        norm_arrays: ``(fit, sex, response)`` to ``(mean, sd)`` arrays of shape
+            ``(len(ages), n_words)``; use :meth:`norms` rather than reading these.
+        irt_arrays: ``fit`` to the 2PL ``(a, b)`` arrays, in word order; use
+            :meth:`irt`.
+    """
 
     meta: dict[str, Any]
     word_ids: tuple[int, ...]
