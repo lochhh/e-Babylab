@@ -187,3 +187,31 @@ def test_load_parses_each_instrument_once(db, cdi_instrument):
     """Loading an instrument's package is cached per process."""
     assert cdi_package.load(cdi_instrument) is cdi_package.load(cdi_instrument)
     assert cdi_package.load(cdi_instrument).n_words == cdi_instrument.n_words
+
+
+def test_failed_extension_keeps_the_working_calibration(
+    db, monkeypatch, package_variant
+):
+    """If extending fails, the instrument stays usable at its old length."""
+    instrument = cdi_package.register(package_variant(), "copy.cdi.zip", 5)
+    instrument.refresh_from_db()
+    assert instrument.status == Instrument.READY
+
+    def boom(package, max_length):
+        raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(calibration, "run_calibration", boom)
+    instrument.max_length = 6
+    instrument.save()
+
+    calibration.calibrate_instrument.call(instrument.pk)
+
+    instrument.refresh_from_db()
+    assert instrument.status == Instrument.READY
+    assert instrument.max_length == 5
+    assert "Extending the calibration to 6 items failed: out of memory" in (
+        instrument.error
+    )
+    assert set(
+        instrument.instrumentcalibration_set.values_list("length", flat=True)
+    ) == {5}
