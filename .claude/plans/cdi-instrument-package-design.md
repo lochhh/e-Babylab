@@ -14,6 +14,9 @@ CDI-IRT scores in e-Babylab are much less accurate than they should be. A simula
   takes held-out accuracy at 25 items from r .93 / RMSE ~90 words to r .99 / RMSE ~36 (WS production). For WG
   comprehension it goes from r .85 / RMSE ~57 to r .97 / RMSE ~25. The current WG files barely beat guessing
   from age and sex.
+- **Today's correction ignores test length.** `bmin`/`slope` stretches the mode so that answering "no" or "yes" to
+  all N words maps to 0 or N. A shorter test never reaches those end points, and nothing checks the correction
+  against real children.
 
 Setting up an instrument is also error-prone:
 
@@ -26,7 +29,7 @@ The revamp is the moment to fix the method and simplify the workflow together.
 ## Goals
 
 1. **One package file per instrument**, with explicit keys and provenance, replacing the 14 CSVs.
-2. **One R script** (Docker optional) that the researcher runs with language, form and measure, producing the
+2. **One R script** that the researcher runs with language, form and measure, producing the
    package with corrected norms. It is based on the fast generator (closed-form fits, difficulty order).
 3. **One upload**: e-Babylab validates the package and registers a **public, versioned** instrument. Re-uploading
    the same build reuses the existing instrument.
@@ -45,6 +48,7 @@ The revamp is the moment to fix the method and simplify the workflow together.
 - The browser port of the CAT. Its reference cases should be regenerated from the new scoring once this lands.
 - Fixing late-talker overestimation (see Decisions); v1 documents it as a known limitation.
 - Migrating existing 14-file instruments (see Decisions).
+- A Docker image for the builder script. Researchers need R, as they do today. Add one later if researchers ask.
 
 ## Anti-goals (failure even if it works)
 
@@ -57,7 +61,7 @@ The revamp is the moment to fix the method and simplify the workflow together.
 
 ## Constraints
 
-- **Researchers run the script locally**, as today, with R or Docker. Wordbank access needs their own Redivis API
+- **Researchers run the script locally**, as today, with R. Wordbank access needs their own Redivis API
   token with data read scopes. wordbankr already requires this for the current script.
 - **Script run time** on a 16-core laptop: about 10–11 min for the largest instrument (Norwegian WS: 9,225 children ×
   731 words). The 2PL fit runs twice (all children, training split) and dominates. WG takes a few minutes.
@@ -75,7 +79,7 @@ The revamp is the moment to fix the method and simplify the workflow together.
 | A′ | Pre-built for all Wordbank instruments, hosted externally | Catalogue, hosting and rebuilds to maintain | Rejected: maintenance |
 | B | Built entirely on the server | R, `mirt`, a Redivis token and minutes of waiting on the server | Rejected |
 | D | Researcher runs a Docker image that also calibrates | Exact, but requires Docker (admin rights, licences) and ties packages to a scoring version | Superseded by D′ |
-| **D′** | **Researcher runs an R script (Docker optional); server calibrates on upload** | Researchers need only R, as today. The server always calibrates with its own scoring code, can recalibrate stored instruments after a scoring change, and supports any test length. Cost: a background worker and a few CPU-minutes per instrument | **Chosen** |
+| **D′** | **Researcher runs an R script; server calibrates on upload** | Researchers need only R, as today. The server always calibrates with its own scoring code, can recalibrate stored instruments after a scoring change, and supports any test length. Cost: a background worker and a few CPU-minutes per instrument | **Chosen** |
 
 ## Design
 
@@ -117,20 +121,34 @@ the Instrument admin. It's based on `generate_params_fast.R` and `export_wordban
 
 Usage: set `LANGUAGE`, `FORM` and `MEASURE` at the top of the script (or pass them as arguments) and run it with
 `Rscript`. It installs its own R packages. It fails clearly if the Redivis token is missing or lacks scope (the
-current error, `403 insufficient_scope … data.metadata`, is confusing). A Docker image that runs the same script is
-published for researchers who prefer not to install R. Both routes produce identical packages.
+current error, `403 insufficient_scope … data.metadata`, is confusing).
 
 ### 3. Shared CAT and scoring module
 
-Move the adaptive test and scoring logic out of the Django views in `src/experiments/cdi.py` into a pure-Python
-module with no Django imports, e.g. `src/experiments/cdi_core.py`. It covers:
+The CDI code moves into a subpackage, so the pure scoring code sits apart from the views and the outer
+`views.py`:
+
+```
+src/experiments/cdi/
+  __init__.py     # empty; no re-exports, so each module has one import path
+  run.py          # participant-facing views (today's cdi.py)
+  cat.py          # pure Python: item selection, scoring, METHOD_REVISION
+  calibration.py  # background calibration task (§4)
+  package.py      # .cdi.zip validation and import (§5)
+```
+
+`src/experiments/urls.py` and the two CDI test modules import `experiments.cdi.run` instead of `experiments.cdi`.
+
+Move the adaptive test and scoring logic out of the views into `cdi/cat.py`, with no Django imports. It covers:
 
 - first item, θ update and next-item selection (catsim, as today: `NumericalSearchEstimator(method="bounded")`
   with Dodd's heuristic, θ₀ = −5, `MaxInfoSelector`, first item = max peak information);
 - scoring: running sum of `norm.logpdf` over 0..N, mode, calibration, clamp.
 
-Define `SCORING_VERSION` in this module and bump it whenever selection or scoring changes. The live test views and
-the calibration job both use this module, so calibration always matches scoring.
+Define `METHOD_REVISION` in this module: a plain integer, incremented whenever a change alters which items are
+asked or the estimate they produce. The golden-case tests (§6) record the revision they were baselined with, so a
+change that moves an estimate fails the tests until the baseline and the revision are updated together. The live test
+views and the calibration job both use this module, so calibration always matches scoring.
 
 Deliberate scoring changes:
 - **`norm.logpdf` instead of `log(norm.pdf(...))`**: avoids −inf in the tails, and can move the mode in extreme
@@ -146,15 +164,18 @@ Runs in the background after upload, and on the "Recalibrate" admin action.
 
 1. **Simulate** each **training** child's test once, up to `max_length` items (default 50, capped at `n_words`),
    using the `train` norms and IRT. Record the mode after each item from the running sum.
-2. **Fit** `true ≈ α + β × mode` by least squares for each test length (5..`max_length`) × age × sex. *(Design
-   call:)* cells with fewer than 20 children are fitted on age ± 1 month (same sex) and flagged.
+2. **Fit** `true ≈ α + β × mode` by least squares for each test length (5..`max_length`) × age × sex. Each cell
+   is fitted on its own children only, as in the validated reference fit; neighbouring ages are not pooled. Cells
+   with fewer than 20 children are flagged as a quality warning. A cell that can't be fitted at all (fewer than 3
+   children, or no spread in the mode) uses the nearest fitted age of the same sex, and is flagged, like an age
+   outside the norms.
 3. **Quality**: simulate the **test** children with the `train` norms and IRT, apply the step-2 calibration, and
    record r, RMSE and the age-only RMSE (training means) per length × age × sex, plus pooled figures. Warnings
    start at r < .9 for an age, or RMSE ≥ 0.8 × the age-only RMSE.
 4. **Final calibration**: repeat steps 1–2 on **all** children with the `all` norms and IRT. This is what scoring
    uses; step 3 estimates its accuracy.
 5. **Store** the calibration (`test_length, sex, age, alpha, beta`) and quality rows, tagged with
-   `SCORING_VERSION`. Set the instrument's status to `ready`, or to `failed` with the error.
+   `METHOD_REVISION`. Set the instrument's status to `ready`, or to `failed` with the error.
 
 **Worker** *(decided)*: Django 6's built-in Tasks API (`django.tasks`: `@task`, `.enqueue()`) with the
 `django-tasks` database backend (the API's reference backend), so the queue lives in the existing Postgres, with no
@@ -173,6 +194,8 @@ Tests use Django's built-in `ImmediateBackend`, so they need no worker. A synchr
 - status and error;
 - `max_length`.
 
+On `Experiment`, remove `assess_type` (see "Measure lives on the instrument" below).
+
 Add related tables, or JSON fields (the builder's call), for norms, IRT, packed answers, calibration and quality.
 Scoring loads one instrument's norms for one sex and age, and one calibration row.
 
@@ -184,16 +207,32 @@ Scoring loads one instrument's norms for one sex and age, and one calibration ro
 
 On success, queue the calibration job.
 
-**Dropdown and quality.** The experiment's instrument dropdown only lists `ready` instruments whose `measure`
-matches the experiment's assessment type (`COMP`/`PROD`) *(design call)*. Each shows a summary for the experiment's
-test length, e.g. "Norwegian WS production · Wordbank 2026-11 · r .99 at 25 items ⚠ 2 warnings". The instrument
-page shows quality by age, sex and length.
+**Measure lives on the instrument.** `Instrument.measure` (comprehension/production), taken from the package, is
+the only record of the measure. Remove `Experiment.assess_type` (`COMP`/`PROD`): today only the model and admin
+form use it, and nothing in the views, templates or scoring reads it. Where the measure is needed (admin summary,
+reports), read `experiment.instrument.measure`. Existing experiments lose their stored value; the release notes say
+so.
 
-**Test length.** Any `Experiment.num_words` from 5 to `max_length` is supported. Above that, the admin warns and
-offers to extend calibration to that length (re-run the job with a larger `max_length`).
+**Dropdown and quality.** The experiment's instrument dropdown lists every `ready` instrument, labelled with its
+measure, so the researcher picks the measure by picking the instrument. Labels carry no quality figures, e.g.
+"Norwegian WS production · Wordbank 2026-11". An instrument with any quality warning at the experiment's test length
+(the saved `num_words`, or the default for a new experiment) is prefixed with ⚠️, e.g. "⚠️ Norwegian WG
+comprehension · Wordbank 2026-11". The CDI fieldset's description explains the symbol: "⚠️ marks instruments with
+quality warnings at this test length. See the instrument page for details." The instrument page shows quality by
+age, sex and length.
 
-**Recalibrate.** An admin action re-runs the job, e.g. after `SCORING_VERSION` changes or a failure. On startup or
-deploy, instruments whose stored calibration has an older `SCORING_VERSION` are queued for recalibration
+**Test length.** Any `Experiment.num_words` from 5 to `max_length` is supported. `max_length` is chosen on upload
+(default 50, capped at `n_words`). Above it, the admin warns and offers to extend calibration to that length.
+`max_length` only grows: extending re-runs the whole job, and because the job is deterministic and a k-item
+test's mode doesn't depend on how far the run continues, lengths already calibrated come out identical, so running
+studies' scores don't change. It can't be lowered, which would save no work and could remove the calibration an
+experiment uses. New Wordbank data means a new package and so a new instrument, uploaded with its own
+`max_length`; the old instrument keeps its own.
+
+**Recalibrate.** An admin action re-runs the job (calibration and quality together), but only when something has
+changed: the stored calibration has an older `METHOD_REVISION`, a larger `max_length` is requested, or the last run
+failed. Otherwise the action is disabled, since the job is deterministic and would reproduce the stored results. On
+startup or deploy, instruments whose stored calibration has an older `METHOD_REVISION` are queued for recalibration
 automatically.
 
 **Versioning.** Instruments are never edited in place. A rebuild is a new instrument row, and experiments keep
@@ -204,25 +243,61 @@ breaks running studies.
 **Permissions.** Instruments are public, so uploading should be limited to trusted users via the existing Django
 add permission on `Instrument`. That's configuration, not new code.
 
-**Scoring.** `estimate_cdi()` uses `cdi_core` with the calibration for (`num_words`, sex, age). It stores the
+**Scoring.** `estimate_cdi()` uses `cdi.cat` with the calibration for (`num_words`, sex, age). It stores the
 estimate, plus the mode and an out-of-range-age flag on `SubjectData` (or with the CDI results), so later re-scoring
 is possible.
 
-**Docs and help text.** Replace the R-script instructions (`INSTRUMENT_HELP_TEXT`,
-`docs/source/user_guide/instrument-administration.md`) with: get a Redivis token, run the script (or the Docker
-image), upload the package, and wait for "ready". Remove `generateInstrumentFiles.r`.
+**Experiment import/export.** `import_export.py` today bundles the instrument's CSV files and matches instruments by
+`instr_name`. It changes to:
+- **Export** includes the instrument's `.cdi.zip` package and its `max_length`.
+- **Import** matches on the package identity (`language`, `form`, `measure`, `data_hash`, `script_version`), not the
+  name. If that instrument is registered, the experiment links to it. If not, import registers the package with the
+  exported `max_length` and queues calibration; the experiment can't run until the instrument is `ready`.
+  Registering needs the add permission on `Instrument`; without it, import fails with a message saying so.
+- **Old exports** (with the 14 CSVs) import without an instrument, with a warning to choose one, as for experiments
+  whose instruments the migration drops (Decision 1).
+
+**Docs and help text.**
+- `INSTRUMENT_HELP_TEXT` and `docs/source/user_guide/instrument-administration.md`: replace the R-script instructions
+  with: get a Redivis token, run the script, upload the package, and wait for "ready". Remove
+  `generateInstrumentFiles.r`.
+- `docs/source/user_guide/experiment-setup.md` (CDI Administration): remove `Assessment types`; the measure comes
+  from the instrument. Explain the ⚠️ marker, the supported test lengths (5 to `max_length`) and extending them, and
+  that ages outside the instrument's norms are scored with the nearest age and flagged instead of having to match.
+- `docs/source/user_guide/experiment-administration.md` and `docs/source/faq/general.md`: describe the new
+  import/export behaviour.
+- `docs/source/user_guide/participant-data.md` and the participant report: list the new stored fields (mode,
+  out-of-range-age flag) next to the CDI estimate.
+- `docs/source/user_guide/video-tutorials.md`: note that the CDI set-up video shows the old 14-file flow.
+
+**Release notes** collect the behaviour changes:
+- existing 14-file instruments are removed, and experiments using them need an instrument chosen again
+  (Decision 1);
+- `Experiment.assess_type` is removed; the measure comes from the instrument;
+- CDI estimates change for new studies: corrected norms, calibration per test length, and clamping to 0–N;
+- old experiment exports import without their instrument;
+- a background worker service is added to both compose files.
 
 ### 6. Testing
 
-- **Golden cases:** port `check_reference.py`'s three Norwegian cases (word order + estimate) to pytest against
-  `cdi_core`. Re-baseline the estimates deliberately for the scoring changes, and record the change.
+- **Golden cases:** run `cdi.cat` on 10–20 real children from the small committed package (below), answering each
+  word with the child's Wordbank answer. Choose children across age, sex and vocabulary level, including late
+  talkers and children near the ceiling. Record per child the items asked, in order, and the estimate at a few test
+  lengths (e.g. 10, 25, 50), with the `METHOD_REVISION` they were baselined with. Re-baseline deliberately when
+  results change, and increment the revision in the same change. These replace the three synthetic answer patterns
+  in `tests/test_integration/test_estimate_cdi.py` (all no, all yes, alternating; female, 24 months, 5 words).
+- **Clamping:** the all-no and all-yes patterns stay as edge cases, now asserting 0 and N. Today they score −3.4
+  and 800 on the 731-word Norwegian WS.
 - **Calibration job:** on a small committed package (subset of Norwegian WS):
   - a prefix-length test (the mode after k items equals a k-item test's mode);
-  - the fit per length/age/sex, the pooling rule, and quality rows;
-  - status transitions and failure handling.
+  - the fit per length/age/sex, the small-cell warning and unfittable-cell fallback, and quality rows;
+  - status transitions and failure handling;
+  - Recalibrate runs only on an older `METHOD_REVISION`, a larger `max_length` or a failed run (parametrized).
 - **Upload validation:** a valid package, each kind of invalid package and a duplicate (parametrized).
+- **Import/export:** round trip with the instrument already registered, not registered (queues calibration), without
+  the add permission, and an old 14-CSV export (parametrized).
 - **Builder script:** a small R test on a fixture export (norm smoothing order, thresholds, package layout), run in
-  CI via Docker.
+  CI with `r-lib/actions/setup-r`.
 - **Fixtures:** the small package replaces the 14-file `real_instrument` fixture in `tests/conftest.py`.
 
 ## Left to the builder
@@ -230,7 +305,7 @@ image), upload the package, and wait for "ready". Remove `generateInstrumentFile
 - Storage of package contents (related tables vs JSON fields), and model/migration details.
 - Retry policy, and how the dropdown shows `calibrating`/`failed`.
 - Admin layout for upload, quality and warnings.
-- Exact R script arguments and logging; Docker image tag scheme.
+- Exact R script arguments and logging.
 - Fixture subset size.
 
 ## Decisions
