@@ -62,6 +62,8 @@ services:
     image: ghcr.io/lochhh/e-babylab:${IMAGE_TAG:-latest}
     entrypoint: ["./wait-for-it.sh", "db:5432", "--timeout=30", "--strict", "--"]
     command: ["python", "manage.py", "db_worker"]
+    # db_worker finishes its current task on SIGTERM; give a calibration time to end.
+    stop_grace_period: 30m
     depends_on:
       - db
       - web

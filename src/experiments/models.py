@@ -1,5 +1,6 @@
 """Data models for the experiments application."""
 
+import datetime
 import os
 import random
 import uuid
@@ -13,6 +14,7 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.dispatch import receiver
+from django.utils import timezone
 from django.utils.safestring import mark_safe
 from filer.fields.file import FilerFileField
 from filer.fields.image import FilerImageField
@@ -62,6 +64,8 @@ class Instrument(models.Model):
     FAILED = "failed"
     STATUSES = ((CALIBRATING, "calibrating"), (READY, "ready"), (FAILED, "failed"))
     MEASURES = (("production", "production"), ("comprehension", "comprehension"))
+    # Calibration takes minutes; a run going this long lost its worker.
+    CALIBRATION_TIMEOUT = datetime.timedelta(hours=1)
 
     package = models.FileField(upload_to="instruments/", blank=True)
     language = models.CharField(max_length=100, blank=True)
@@ -81,6 +85,7 @@ class Instrument(models.Model):
         "longest calibrated test", null=True, blank=True
     )
     status = models.CharField(max_length=11, choices=STATUSES, default=CALIBRATING)
+    calibration_started = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True)
     method_revision = models.PositiveIntegerField(
         "calibrated with method revision", null=True, blank=True
@@ -111,12 +116,16 @@ class Instrument(models.Model):
 
         Returns:
             True if the last run failed, the stored calibration is from another method
-            revision, or ``max_length`` exceeds the calibrated length; False while a
-            calibration is running.
+            revision, or ``max_length`` exceeds the calibrated length. While
+            calibrating, True only if the run has gone on longer than
+            ``CALIBRATION_TIMEOUT`` (its worker was stopped).
 
         """
         if self.status == self.CALIBRATING:
-            return False
+            started = self.calibration_started
+            return (
+                started is None or timezone.now() - started > self.CALIBRATION_TIMEOUT
+            )
         return (
             self.status == self.FAILED
             or self.method_revision != cat.METHOD_REVISION

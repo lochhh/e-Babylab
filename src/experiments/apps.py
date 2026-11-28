@@ -5,19 +5,25 @@ from django.db.models.signals import post_migrate
 
 
 def requeue_outdated_calibrations(sender, **kwargs):
-    """Queue recalibration of instruments calibrated with an older method revision.
+    """Queue calibration of outdated instruments and of runs whose worker stopped.
 
     Runs after ``migrate``, which every deploy runs, so a scoring change reaches every
-    stored instrument. Instruments already calibrating are left alone.
+    stored instrument. A failed calibration is retried only if the method revision
+    has changed since, so a broken package isn't recalibrated on every deploy.
     """
     from .cdi import calibration, cat
     from .models import Instrument
 
-    outdated = Instrument.objects.filter(
-        method_revision__lt=cat.METHOD_REVISION
-    ).exclude(status=Instrument.CALIBRATING)
-    for pk in outdated.values_list("pk", flat=True):
-        calibration.calibrate_instrument.enqueue(pk)
+    for instrument in Instrument.objects.all():
+        if instrument.status == Instrument.FAILED:
+            retry = (
+                instrument.method_revision is not None
+                and instrument.method_revision < cat.METHOD_REVISION
+            )
+        else:
+            retry = instrument.needs_calibration()
+        if retry:
+            calibration.queue_calibration(instrument)
 
 
 class ExperimentsConfig(AppConfig):

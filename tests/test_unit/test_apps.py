@@ -75,40 +75,9 @@ class TestFileIconUrlPatch:
         assert fake_file._file_icon_url_safe_cache == "/static/icon.svg"
 
 
-@pytest.mark.django_db
-def test_post_migrate_requeues_outdated_calibrations(monkeypatch):
-    """After migrate, ready or failed instruments from an older revision are queued."""
-    import datetime
-    from types import SimpleNamespace
-
+def _send_post_migrate(plan=()):
     from django.apps import apps
     from django.db.models.signals import post_migrate
-
-    from experiments.cdi import calibration, cat
-    from experiments.models import Instrument
-
-    def make(name, status, revision, data_hash="b" * 64):
-        return Instrument.objects.create(
-            language=name,
-            form="WS",
-            measure="production",
-            data_hash=data_hash,
-            script_version="1",
-            wordbank_retrieved=datetime.date(2026, 11, 27),
-            status=status,
-            method_revision=revision,
-        )
-
-    outdated = make("outdated", Instrument.READY, cat.METHOD_REVISION - 1)
-    failed = make("failed", Instrument.FAILED, cat.METHOD_REVISION - 1)
-    make("current", Instrument.READY, cat.METHOD_REVISION)
-    make("running", Instrument.CALIBRATING, cat.METHOD_REVISION - 1)
-    make("never-calibrated", Instrument.FAILED, None)
-    make("legacy", Instrument.CALIBRATING, None, data_hash="")
-    queued = []
-    monkeypatch.setattr(
-        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
-    )
 
     post_migrate.send(
         sender=apps.get_app_config("experiments"),
@@ -117,7 +86,53 @@ def test_post_migrate_requeues_outdated_calibrations(monkeypatch):
         interactive=False,
         using="default",
         apps=apps,
-        plan=[],
+        plan=list(plan),
     )
 
-    assert sorted(queued) == sorted([outdated.pk, failed.pk])
+
+@pytest.mark.django_db
+def test_post_migrate_requeues_outdated_and_stopped_calibrations(
+    monkeypatch, instrument_row_factory
+):
+    """After migrate, outdated calibrations and runs whose worker stopped are queued.
+
+    A failed first calibration isn't retried on every deploy, and a second migrate
+    doesn't queue the same instruments again.
+    """
+    import datetime
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from experiments.cdi import calibration, cat
+    from experiments.models import Instrument
+
+    hours_ago = timezone.now() - datetime.timedelta(hours=3)
+    outdated = instrument_row_factory(method_revision=cat.METHOD_REVISION - 1)
+    failed_old = instrument_row_factory(
+        status=Instrument.FAILED, method_revision=cat.METHOD_REVISION - 1
+    )
+    stopped = instrument_row_factory(
+        status=Instrument.CALIBRATING,
+        method_revision=None,
+        calibration_started=hours_ago,
+    )
+    instrument_row_factory()  # current
+    instrument_row_factory(
+        status=Instrument.CALIBRATING,
+        method_revision=None,
+        calibration_started=timezone.now(),
+    )  # running
+    instrument_row_factory(status=Instrument.FAILED, method_revision=None)
+    instrument_row_factory(
+        status=Instrument.FAILED, method_revision=cat.METHOD_REVISION
+    )
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+
+    _send_post_migrate()
+    _send_post_migrate()
+
+    assert sorted(queued) == sorted([outdated.pk, failed_old.pk, stopped.pk])

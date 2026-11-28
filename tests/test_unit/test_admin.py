@@ -2272,9 +2272,9 @@ class TestInstrumentPackageAdmin:
             ("failed", 1, True),
             ("ready", 0, True),
             ("ready", 1, False),
-            ("calibrating", 0, False),
+            ("calibrating", 0, True),
         ],
-        ids=["never", "failed", "older-revision", "nothing-changed", "running"],
+        ids=["never", "failed", "older-revision", "nothing-changed", "restart"],
     )
     def test_recalibrate_action(
         self,
