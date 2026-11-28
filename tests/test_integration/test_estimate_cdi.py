@@ -12,7 +12,7 @@ import datetime
 
 import pytest
 
-from experiments.cdi import estimate_cdi
+from experiments.cdi.run import estimate_cdi
 from experiments.models import (
     AnswerRadio,
     AnswerText,
