@@ -234,6 +234,25 @@ stimulus_pairs = JSONField(null=True)      # [{"aoi_row": r, "aoi_col": c, "audi
 
 **No behaviour changes.** Verification: existing test suites pass; ruff clean.
 
+### Maintenance — Tooling and CI
+
+Small PRs, independent of the stages; each can ride along with the next release.
+
+**Vitest 3 → 5** (Dependabot #53, left open until this lands)
+- Upgrade `vitest` in `tests/js/package.json` across both majors; check the v4 and v5 migration guides for config and API changes.
+- Only failure on #53: `webcam.test.js` "times out a hung upload and retries it" — no retry after advancing fake timers by 60 s. Upload timeouts use `AbortSignal.timeout()` (`webcam.js:291`), which fake timers probably no longer drive; fake it explicitly (`toFake`) or stub `AbortSignal.timeout`.
+- Optional: vitest warns jsdom is created per file (84% of run time); try `pool: 'vmThreads'`.
+- Verification: `npm run test:unit` green; then close #53 (or let Dependabot close it).
+
+**Pin GitHub Actions to commit SHAs**
+- Replace tag pins (`actions/checkout@v6`) with full commit SHAs plus a version comment (`actions/checkout@<40-char sha> # v6.0.1`) in all workflows. A tag can be moved to malicious code, as in the 2025 `tj-actions/changed-files` compromise; a SHA can't.
+- 10 actions across `tests.yaml`, `docs.yaml` and `publish.yaml`: `actions/*` (checkout, setup-node, upload-artifact, upload-pages-artifact, deploy-pages), `astral-sh/setup-uv`, `codecov/codecov-action`, `docker/*` (login, metadata, build-push).
+- Dependabot's `github-actions` updates keep working: they bump the SHA and the comment together, still grouped monthly.
+- Do it after the Actions group PR (#51) merges, so the pins start from current versions. A tool such as `pinact` can resolve tags to SHAs.
+
+**Run e2e only after unit tests pass**
+- `e2e-ubuntu` in `tests.yaml` gets `needs: [test-js, test-python]`, so a unit failure skips the ~5 min Docker + 6-browser run. Green runs take ~1 min longer; a skipped required check still blocks merging.
+
 ---
 
 ## Branching Rule UI — Flowchart Required from Day One
@@ -298,6 +317,7 @@ The interactive Reactflow admin editor (PR 2b) uses a **scoped Vite build** in `
 | PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`, session accumulators) | Large | Not started |
 | PR 5 | Stage 5: Gaze-triggered stimulus selection (`selectstimulus` endpoint, stimulus pairs) | Large | Not started |
 | PR 6 | Stage 6: Native text stimuli | Small — new field type, frontend rendering | Not started |
+| Maint. | Vitest 3 → 5; e2e waits for unit tests; SHA-pinned actions | Small | Vitest 5 merged (#71); e2e gating and SHA pins in `plan-maintenance` |
 | PR 7+ | Stage 7: Project-wide type hints + Google-style docstrings (one PR per module) | Medium overall — no behaviour change | Not started |
 | Docs | Refresh the Trial admin screenshot (`docs/source/user_guide/experiment-setup.md`, TODO comment) | Small | In `v2.0.0rc1`; retake if PR 5 or 6 changes the trial form |
 
