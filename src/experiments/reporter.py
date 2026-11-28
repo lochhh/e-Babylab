@@ -199,13 +199,19 @@ class Reporter:
                 )
 
             subject_data["CDI estimate"] = subject.cdi_estimate
-            subject_data["CDI instrument"] = (
-                subject.experiment.instrument.instr_name
-                if subject.experiment.instrument
-                else ""
-            )
-            for cdi_result in CdiResult.objects.filter(subject=subject.id):
-                subject_data[cdi_result.given_label] = cdi_result.response
+            subject_data["CDI mode"] = subject.cdi_mode
+            subject_data["CDI flags"] = subject.cdi_flags
+            instrument = subject.experiment.instrument
+            subject_data["CDI instrument"] = str(instrument) if instrument else ""
+            word_ids = {}
+            for cdi_result in CdiResult.objects.filter(subject=subject.id).order_by(
+                "id"
+            ):
+                key = cdi_result.given_label
+                # two items can share a word: label the later one with its item id
+                if word_ids.setdefault(key, cdi_result.word_id) != cdi_result.word_id:
+                    key = f"{key} [{cdi_result.word_id}]"
+                subject_data[key] = cdi_result.response
         except ObjectDoesNotExist as e:
             logger.exception("Object does not exist: " + str(e))
             raise
