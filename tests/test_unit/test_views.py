@@ -364,6 +364,24 @@ class TestExperimentImport:
         assert "/admin/experiments/experiment" in response["Location"]
         mock_import.assert_called_once()
 
+    def test_import_warnings_are_shown(self, client, mocker):
+        """Warnings returned by the import are shown as messages."""
+        from django.contrib.messages import get_messages
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        mocker.patch(
+            "experiments.views.import_from_zip", return_value=["Choose an instrument."]
+        )
+        file_obj = SimpleUploadedFile("exp.zip", b"PK", content_type="application/zip")
+
+        response = client.post(
+            reverse("experiments:experimentImport"), {"import_file": file_obj}
+        )
+
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Choose an instrument."
+        ]
+
 
 # ---------------------------------------------------------------------------
 # informationPage
