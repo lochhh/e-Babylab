@@ -440,7 +440,6 @@ def register(
     language, form, measure, data_hash, script_version = package.identity
     meta = package.meta
     instrument = instrument or Instrument()
-    instrument.instr_name = f"{language} {form} {measure}"
     instrument.language = language
     instrument.form = form
     instrument.measure = measure

@@ -585,11 +585,11 @@ class TestSubjectFormSubmit:
         assert "run" in location
 
     def test_valid_form_captcha_success_with_instrument_redirects_to_cdi(
-        self, client, experiment_factory, instrument_factory, mocker
+        self, client, experiment_factory, instrument_row_factory, mocker
     ):
         """Verify a valid submission with an instrument redirects to the CDI page."""
         exp = _simple_experiment(experiment_factory)
-        exp.instrument = instrument_factory()
+        exp.instrument = instrument_row_factory()
         exp.save()
         mock_post = mocker.patch("experiments.captcha.requests.post")
         mock_post.return_value.json.return_value = {"success": True}
