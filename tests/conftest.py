@@ -68,6 +68,20 @@ def _tmp_media(tmp_path_factory):
         storage.__dict__.pop("location", None)
 
 
+_CDI_PACKAGE = (
+    pathlib.Path(__file__).parent
+    / "data"
+    / "norwegian-ws-production-package"
+    / "norwegian-ws-production-fixture.cdi.zip"
+)
+
+
+@pytest.fixture(scope="session")
+def fixture_package_bytes():
+    """Bytes of the small Norwegian WS production package (ages 22-24, 240 children)."""
+    return _CDI_PACKAGE.read_bytes()
+
+
 _NORWEGIAN_WS = pathlib.Path(__file__).parent / "data" / "norwegian-ws-production"
 _NORWEGIAN_WS_FILES = {
     "words_list": "word_list-norwegian-ws-production.csv",
