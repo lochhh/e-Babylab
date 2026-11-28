@@ -18,6 +18,7 @@ from filer.fields.file import FilerFileField
 from filer.fields.image import FilerImageField
 from tinymce import models as tinymce_models
 
+from .cdi import cat
 from .gaze import Cell
 from .template_defaults import (
     browser_check_page_content,
@@ -51,9 +52,40 @@ def _validate_file_extension(filer_file, allowed_extensions, field_name, errors)
 
 
 class Instrument(models.Model):
-    """A CDI instrument definition, holding the word list and parameter files."""
+    """A CDI instrument: one uploaded package (``.cdi.zip``) and its calibration.
+
+    Instruments are never edited in place: a new build of the same CDI is a new row.
+    """
+
+    CALIBRATING = "calibrating"
+    READY = "ready"
+    FAILED = "failed"
+    STATUSES = ((CALIBRATING, "calibrating"), (READY, "ready"), (FAILED, "failed"))
+    MEASURES = (("production", "production"), ("comprehension", "comprehension"))
 
     instr_name = models.CharField("instrument name", max_length=200)
+    package = models.FileField(upload_to="instruments/", blank=True)
+    language = models.CharField(max_length=100, blank=True)
+    form = models.CharField(max_length=2, blank=True)
+    measure = models.CharField(max_length=13, choices=MEASURES, blank=True)
+    n_words = models.PositiveIntegerField("words", null=True, blank=True)
+    age_min = models.PositiveSmallIntegerField("youngest age", null=True, blank=True)
+    age_max = models.PositiveSmallIntegerField("oldest age", null=True, blank=True)
+    wordbank_retrieved = models.DateField(
+        "Wordbank data retrieved", null=True, blank=True
+    )
+    n_children = models.PositiveIntegerField("Wordbank children", null=True, blank=True)
+    script_version = models.CharField(max_length=20, blank=True)
+    data_hash = models.CharField(max_length=64, blank=True)
+    split_seed = models.IntegerField(null=True, blank=True)
+    max_length = models.PositiveSmallIntegerField(
+        "longest calibrated test", null=True, blank=True
+    )
+    status = models.CharField(max_length=11, choices=STATUSES, default=CALIBRATING)
+    error = models.TextField(blank=True)
+    method_revision = models.PositiveIntegerField(
+        "calibrated with method revision", null=True, blank=True
+    )
     words_list = FilerFileField(
         null=True,
         blank=False,
@@ -193,9 +225,90 @@ class Instrument(models.Model):
         if errors:
             raise ValidationError(errors)
 
+    class Meta:
+        """One row per build of an instrument."""
+
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["language", "form", "measure", "data_hash", "script_version"],
+                condition=~Q(data_hash=""),
+                name="unique_instrument_build",
+            )
+        ]
+
     def __str__(self):
-        """Return the name of the Instrument."""
-        return self.instr_name
+        """Return e.g. "Norwegian WS production · Wordbank 2026-11"."""
+        if not self.data_hash:
+            return self.instr_name
+        return (
+            f"{self.language} {self.form} {self.measure}"
+            f" · Wordbank {self.wordbank_retrieved:%Y-%m}"
+        )
+
+    def needs_calibration(self, max_length: int | None = None) -> bool:
+        """Whether re-running the calibration would change anything.
+
+        Args:
+            max_length: A requested longest test length, if extending.
+
+        Returns:
+            True if the last run failed, the stored calibration is from another method
+            revision, or ``max_length`` exceeds the calibrated length; False while a
+            calibration is running.
+
+        """
+        if self.status == self.CALIBRATING:
+            return False
+        return (
+            self.status == self.FAILED
+            or self.method_revision != cat.METHOD_REVISION
+            or (max_length or 0) > (self.max_length or 0)
+        )
+
+    def warned_lengths(self) -> set[int]:
+        """Test lengths with a quality warning or a flagged calibration cell."""
+        quality = self.instrumentquality_set.filter(warning=True)
+        flagged = self.instrumentcalibration_set.exclude(flags="")
+        return set(quality.values_list("length", flat=True)) | set(
+            flagged.values_list("length", flat=True)
+        )
+
+
+class InstrumentCalibration(models.Model):
+    """The calibration line for one instrument, test length, sex and age."""
+
+    instrument = models.ForeignKey(Instrument, on_delete=models.CASCADE)
+    length = models.PositiveSmallIntegerField()
+    sex = models.CharField(max_length=6)
+    age = models.PositiveSmallIntegerField()
+    alpha = models.FloatField()
+    beta = models.FloatField()
+    n = models.PositiveIntegerField()
+    flags = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        """One line per cell."""
+
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["instrument", "length", "sex", "age"],
+                name="unique_calibration_cell",
+            )
+        ]
+
+
+class InstrumentQuality(models.Model):
+    """Held-out accuracy for one test length; ``sex``/``age`` None means pooled."""
+
+    instrument = models.ForeignKey(Instrument, on_delete=models.CASCADE)
+    length = models.PositiveSmallIntegerField()
+    sex = models.CharField(max_length=6, null=True, blank=True)
+    age = models.PositiveSmallIntegerField(null=True, blank=True)
+    n = models.PositiveIntegerField()
+    r = models.FloatField(null=True, blank=True)
+    rmse = models.FloatField()
+    age_only_rmse = models.FloatField()
+    warning = models.BooleanField(default=False)
 
 
 class Experiment(models.Model):
@@ -324,7 +437,7 @@ class Experiment(models.Model):
 
     # CDI
     instrument = models.ForeignKey(
-        Instrument, on_delete=models.SET_NULL, null=True, blank=True
+        Instrument, on_delete=models.PROTECT, null=True, blank=True
     )
     COMP = "COMP"
     PROD = "PROD"
@@ -830,6 +943,8 @@ class SubjectData(models.Model):
     id = models.CharField("Unique ID", primary_key=True, max_length=36)
     participant_id = models.IntegerField("Participant Number", blank=True, null=True)
     cdi_estimate = models.FloatField(null=True, blank=True, default=None)
+    cdi_mode = models.IntegerField("CDI mode", null=True, blank=True)
+    cdi_flags = models.CharField("CDI flags", max_length=200, blank=True)
     experiment = models.ForeignKey(Experiment, on_delete=models.PROTECT)
     listitem = models.ForeignKey(
         ListItem, on_delete=models.PROTECT, blank=True, null=True
@@ -1101,4 +1216,5 @@ class CdiResult(models.Model):
 
     subject = models.ForeignKey(SubjectData, on_delete=models.CASCADE)
     given_label = models.CharField("item", blank=True, null=True, max_length=255)
+    word_id = models.IntegerField("Wordbank item id", null=True, blank=True)
     response = models.BooleanField(blank=True, null=True)
