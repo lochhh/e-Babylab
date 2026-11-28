@@ -952,7 +952,8 @@ def test_subject_worksheet_reports_the_cdi_scoring(
 ):
     """The participant sheet names the instrument and lists mode, flags and answers.
 
-    Two items that share a word are both kept, the second labelled with its item id.
+    Answer columns read "word [item id]", so items that share a word stay apart;
+    answers recorded without an item id keep the word alone.
     """
     from experiments.models import CdiResult
 
@@ -966,6 +967,7 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     CdiResult.objects.create(
         subject=subject, given_label="mamma", word_id=12, response=False
     )
+    CdiResult.objects.create(subject=subject, given_label="old", response=True)
 
     rep = make_reporter(monkeypatch, tmp_path, subject.experiment)
     data = rep.create_subject_worksheet(subject).data
@@ -973,7 +975,9 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     assert data["CDI instrument"] == str(subject.experiment.instrument)
     assert (data["CDI estimate"], data["CDI mode"]) == (120.5, 118)
     assert data["CDI flags"] == "age_out_of_range"
-    assert data["mamma"] is True
+    assert data["mamma [11]"] is True
     assert data["mamma [12]"] is False
+    assert data["old"] is True
+    assert "mamma" not in data
     keys = list(data)
     assert keys.index("CDI mode") == keys.index("CDI estimate") + 1
