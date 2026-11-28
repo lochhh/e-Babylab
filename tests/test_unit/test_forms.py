@@ -789,3 +789,77 @@ class TestExperimentFormInstrument:
         assert ("num_words" not in form.errors) is valid
         if not valid:
             assert "calibrated for 5-10 items" in str(form.errors["num_words"])
+
+
+@pytest.mark.django_db
+class TestQuestionsForCdi:
+    """An experiment with a CDI instrument needs required age and sex questions."""
+
+    @staticmethod
+    def _formset(experiment, questions):
+        from experiments.forms import QuestionInlineFormSet
+        from experiments.models import Question
+
+        formset_class = django_forms.inlineformset_factory(
+            exp_models.Experiment,
+            Question,
+            formset=QuestionInlineFormSet,
+            fields=["text", "question_type", "required", "choices"],
+            extra=0,
+            can_delete=True,
+        )
+        data = {
+            "question_set-TOTAL_FORMS": str(len(questions)),
+            "question_set-INITIAL_FORMS": "0",
+        }
+        for i, (question_type, required, deleted) in enumerate(questions):
+            data[f"question_set-{i}-text"] = question_type
+            data[f"question_set-{i}-question_type"] = question_type
+            data[f"question_set-{i}-choices"] = (
+                "16, 36" if question_type == "age" else "Female, Male"
+            )
+            if required:
+                data[f"question_set-{i}-required"] = "on"
+            if deleted:
+                data[f"question_set-{i}-DELETE"] = "on"
+        return formset_class(data=data, instance=experiment)
+
+    @pytest.mark.parametrize(
+        ("with_instrument", "questions", "valid"),
+        [
+            (True, [("age", True, False), ("sex", True, False)], True),
+            (True, [("age", True, False)], False),
+            (True, [("age", True, False), ("sex", False, False)], False),
+            (True, [("age", True, False), ("sex", True, True)], False),
+            (True, [], False),
+            (False, [], True),
+        ],
+        ids=[
+            "age-and-sex",
+            "no-sex",
+            "sex-optional",
+            "sex-deleted",
+            "no-questions",
+            "no-instrument",
+        ],
+    )
+    def test_cdi_needs_required_age_and_sex(
+        self,
+        experiment_factory,
+        instrument_row_factory,
+        with_instrument,
+        questions,
+        valid,
+    ):
+        """Without both questions, CDI estimates can't be computed, so saving fails."""
+        experiment = experiment_factory()
+        if with_instrument:
+            experiment.instrument = instrument_row_factory()
+
+        formset = self._formset(experiment, questions)
+
+        assert formset.is_valid() is valid
+        if not valid:
+            assert "required age and a required sex question" in str(
+                formset.non_form_errors()
+            )
