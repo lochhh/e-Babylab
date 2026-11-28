@@ -1,145 +1,170 @@
-"""Integration tests for estimate_cdi using real Norwegian WS production data.
+"""Integration tests for estimate_cdi with the Norwegian WS fixture package.
 
-Expected scores are derived from participant xlsx files in tests/data/:
-  5_* — all False  → -3.448113
-  6_* — all True   → 799.962264
-  7_* — partial    → 206.886792
-
-All participants: female, DOB 2024-06-12, participation date 2026-06-12 (24 mo).
+The fixture instrument is calibrated for 5-10 items (``cdi_instrument``), so experiments
+here use 10 items. Golden children come from
+``tests/data/norwegian-ws-production-package/golden_cases.json``.
 """
 
-import datetime
+import json
+import pathlib
 
 import pytest
 
+from experiments.cdi import cat
+from experiments.cdi import package as cdi_package
+from experiments.cdi.calibration import calibrate_instrument
 from experiments.cdi.run import estimate_cdi
-from experiments.models import (
-    AnswerRadio,
-    AnswerText,
-    CdiResult,
-    Experiment,
-    Question,
-    SubjectData,
-)
+from experiments.models import CdiResult, InstrumentCalibration
 
-# ── Shared helpers ────────────────────────────────────────────────────────────
-
-DOB = "2024-06-12"
-PARTICIPATION_DATE = datetime.datetime(2026, 6, 12, 12, 0, 0, tzinfo=datetime.UTC)
-SEX_CHOICES = "female, male"
-SEX_VALUE = "female"
+LENGTH = 10
+_GOLDEN = json.loads(
+    (
+        pathlib.Path(__file__).parents[1]
+        / "data"
+        / "norwegian-ws-production-package"
+        / "golden_cases.json"
+    ).read_text()
+)["cases"]
 
 
-def _make_cdi_setup(db, user, real_instrument, responses):
-    """Create the full DB state needed by estimate_cdi and return the SubjectData."""
-    experiment = Experiment.objects.create(
-        user=user,
-        exp_name="test-cdi",
-        instrument=real_instrument,
+def _golden_answers(instrument, case):
+    """The golden child's first LENGTH items, real answers, age and sex."""
+    package = cdi_package.load(instrument)
+    i = list(package.cohort.data_id).index(case["data_id"])
+    answers = package.cohort.answers[i]
+    items = case["items"][:LENGTH]
+    return (
+        [(k, bool(answers[k])) for k in items],
+        int(package.cohort.age[i]),
+        str(package.cohort.sex[i]).lower(),
     )
-    listitem = experiment.listitem_set.create(list_name="L1")
-    subject_data = SubjectData.objects.create(
-        experiment=experiment,
-        listitem=listitem,
-        participant_id=1,
-    )
-    # Fix created timestamp so age calculation is stable
-    SubjectData.objects.filter(pk=subject_data.pk).update(created=PARTICIPATION_DATE)
-    subject_data.refresh_from_db()
 
-    age_question = Question.objects.create(
-        experiment=experiment,
-        text="Date of birth",
-        question_type=Question.AGE,
-        required=True,
-        position=1,
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("case", _GOLDEN, ids=lambda case: str(case["data_id"]))
+def test_golden_children(cdi_subject_factory, cdi_instrument, case):
+    """Golden children get the recorded mode and the calibrated estimate."""
+    answers, age, sex = _golden_answers(cdi_instrument, case)
+    subject = cdi_subject_factory(answers, age=age, sex=sex)
+    line = InstrumentCalibration.objects.get(
+        instrument=cdi_instrument, length=LENGTH, sex=sex.title(), age=age
     )
-    sex_question = Question.objects.create(
-        experiment=experiment,
-        text="Sex",
-        question_type=Question.SEX,
-        choices=SEX_CHOICES,
-        required=True,
-        position=2,
-    )
-    AnswerText.objects.create(
-        question=age_question,
-        subject_data=subject_data,
-        body=DOB,
-    )
-    AnswerRadio.objects.create(
-        question=sex_question,
-        subject_data=subject_data,
-        body=SEX_VALUE,
-    )
-    for word, response in responses:
-        CdiResult.objects.create(
-            subject=subject_data,
-            given_label=word,
-            response=response,
+
+    estimate = estimate_cdi(subject.pk)
+
+    subject.refresh_from_db()
+    assert subject.cdi_mode == case["modes"]["10"]
+    assert estimate == pytest.approx(
+        cat.calibrated_estimate(
+            subject.cdi_mode, line.alpha, line.beta, cdi_instrument.n_words
         )
-
-    return subject_data
-
-
-# ── Tests ─────────────────────────────────────────────────────────────────────
+    )
+    assert subject.cdi_estimate == pytest.approx(estimate)
+    assert "pending_calibration" not in subject.cdi_flags
 
 
 @pytest.mark.django_db
-def test_estimate_cdi_all_false(user, real_instrument):
-    """Five-word all-False response yields the expected CDI estimate."""
-    responses = [
-        ("skap", False),
-        ("nei", False),
-        ("mamma/mor", False),
-        ("hei", False),
-        ("pappa/far", False),
-    ]
-    sd = _make_cdi_setup(None, user, real_instrument, responses)
+@pytest.mark.parametrize("response", [False, True], ids=["all-no", "all-yes"])
+def test_uniform_answers_stay_within_zero_and_n(
+    cdi_subject_factory, cdi_instrument, response
+):
+    """All-no and all-yes answers give estimates within 0..max_total."""
+    answers = [(k, response) for k in range(LENGTH)]
+    subject = cdi_subject_factory(answers)
 
-    result = estimate_cdi(sd.pk)
+    estimate = estimate_cdi(subject.pk)
 
-    assert isinstance(result, (int, float))
-    assert result == pytest.approx(-3.448113, abs=0.001)
-    sd.refresh_from_db()
-    assert sd.cdi_estimate == pytest.approx(-3.448113, abs=0.001)
+    assert 0 <= estimate <= cdi_instrument.n_words
 
 
 @pytest.mark.django_db
-def test_estimate_cdi_all_true(user, real_instrument):
-    """Five-word all-True response yields the expected CDI estimate."""
-    responses = [
-        ("skap", True),
-        ("mage", True),
-        ("lang", True),
-        ("hvis", True),
-        ("hvert", True),
-    ]
-    sd = _make_cdi_setup(None, user, real_instrument, responses)
+def test_age_outside_the_norms_uses_the_nearest_age(
+    cdi_subject_factory, cdi_instrument
+):
+    """Ages outside the norms use the nearest age and are flagged."""
+    answers = [(k, True) for k in range(LENGTH)]
+    oldest = cdi_subject_factory(answers, age=24)
+    too_old = cdi_subject_factory(answers, age=30)
 
-    result = estimate_cdi(sd.pk)
+    estimate_cdi(oldest.pk)
+    estimate_cdi(too_old.pk)
 
-    assert isinstance(result, (int, float))
-    assert result == pytest.approx(799.962264, abs=0.001)
-    sd.refresh_from_db()
-    assert sd.cdi_estimate == pytest.approx(799.962264, abs=0.001)
+    oldest.refresh_from_db()
+    too_old.refresh_from_db()
+    assert too_old.cdi_flags.split(",")[0] == "age_out_of_range"
+    assert "age_out_of_range" not in oldest.cdi_flags
+    assert too_old.cdi_estimate == pytest.approx(oldest.cdi_estimate)
 
 
 @pytest.mark.django_db
-def test_estimate_cdi_partial(user, real_instrument):
-    """Five-word mixed response (F/T/F/T/F) yields the expected CDI estimate."""
-    responses = [
-        ("skap", False),
-        ("nei", True),
-        ("seng", False),
-        ("bok", True),
-        ("mage", False),
-    ]
-    sd = _make_cdi_setup(None, user, real_instrument, responses)
+@pytest.mark.parametrize("sex", [" FEMALE ", "Female", "female"])
+def test_sex_matches_the_first_choice_ignoring_case_and_spaces(
+    cdi_subject_factory, cdi_instrument, sex
+):
+    """The first sex choice means female, ignoring case and spaces."""
+    answers = [(k, True) for k in range(LENGTH)]
+    reference = cdi_subject_factory(answers, sex="female")
+    subject = cdi_subject_factory(answers, sex=sex)
+    male = cdi_subject_factory(answers, sex="male")
 
-    result = estimate_cdi(sd.pk)
+    assert estimate_cdi(subject.pk) == pytest.approx(estimate_cdi(reference.pk))
+    male_line = InstrumentCalibration.objects.get(
+        instrument=cdi_instrument, length=LENGTH, sex="Male", age=23
+    )
+    male_estimate = estimate_cdi(male.pk)
+    male.refresh_from_db()
+    assert male_estimate == pytest.approx(
+        cat.calibrated_estimate(
+            male.cdi_mode, male_line.alpha, male_line.beta, cdi_instrument.n_words
+        )
+    )
 
-    assert isinstance(result, (int, float))
-    assert result == pytest.approx(206.886792, abs=0.001)
-    sd.refresh_from_db()
-    assert sd.cdi_estimate == pytest.approx(206.886792, abs=0.001)
+
+@pytest.mark.django_db
+def test_unknown_words_are_skipped(cdi_subject_factory, cdi_instrument):
+    """Answers to words not in the package are ignored."""
+    answers = [(k, True) for k in range(LENGTH)]
+    reference = cdi_subject_factory(answers)
+    subject = cdi_subject_factory(answers)
+    CdiResult.objects.create(
+        subject=subject, given_label="not-a-word", word_id=-1, response=True
+    )
+
+    assert estimate_cdi(subject.pk) == pytest.approx(estimate_cdi(reference.pk))
+
+
+@pytest.mark.django_db
+def test_latest_answer_per_word_counts(cdi_subject_factory, cdi_instrument):
+    """Only the latest answer to a word counts."""
+    answers = [(k, True) for k in range(LENGTH)]
+    reference = cdi_subject_factory(answers)
+    changed = cdi_subject_factory([(0, False), *answers])
+
+    assert estimate_cdi(changed.pk) == pytest.approx(estimate_cdi(reference.pk))
+
+
+@pytest.mark.django_db
+def test_estimate_waits_for_calibration_then_is_filled_in(
+    cdi_subject_factory, cdi_instrument
+):
+    """Without a current calibration the estimate waits and is filled in later."""
+    answers = [(k, True) for k in range(LENGTH)]
+    subject = cdi_subject_factory(answers)
+    cdi_instrument.method_revision = cat.METHOD_REVISION - 1
+    cdi_instrument.save()
+    try:
+        assert estimate_cdi(subject.pk) is None
+        subject.refresh_from_db()
+        assert subject.cdi_estimate is None
+        assert subject.cdi_mode is not None
+        assert "pending_calibration" in subject.cdi_flags
+
+        calibrate_instrument.call(cdi_instrument.pk)
+
+        subject.refresh_from_db()
+        assert subject.cdi_estimate is not None
+        assert "pending_calibration" not in subject.cdi_flags
+    finally:
+        cdi_instrument.refresh_from_db()
+        cdi_instrument.method_revision = cat.METHOD_REVISION
+        cdi_instrument.save()
