@@ -763,6 +763,7 @@ class TestImportInstrumentPackage:
     def _export_with(experiment_factory, instrument, name):
         exp = experiment_factory(exp_name=name)
         exp.instrument = instrument
+        exp.num_words = instrument.max_length
         exp.save()
         return export_to_zip(exp.pk)
 
@@ -873,3 +874,28 @@ class TestImportInstrumentPackage:
 
         with pytest.raises(ValueError, match="bundled CDI instrument can't be used"):
             import_from_zip(self._request("u5", True), buf.getvalue())
+
+    @pytest.mark.parametrize("can_add", [True, False], ids=["extends", "warns"])
+    def test_longer_test_than_the_matched_instrument_is_calibrated_for(
+        self, experiment_factory, cdi_instrument, can_add
+    ):
+        """A matched build calibrated for fewer items is extended, or the user told."""
+        exp = experiment_factory(exp_name="Longer")
+        exp.instrument = cdi_instrument
+        exp.num_words = 12
+        exp.save()
+        zip_bytes = export_to_zip(exp.pk)
+
+        warnings = import_from_zip(self._request(f"u6{can_add}", can_add), zip_bytes)
+
+        cdi_instrument.refresh_from_db()
+        assert len(warnings) == 1
+        assert "calibrated for up to 10 items" in warnings[0]
+        assert "uses 12" in warnings[0]
+        if can_add:
+            assert "being extended" in warnings[0]
+            assert cdi_instrument.max_length == 12
+            assert cdi_instrument.status == Instrument.READY
+        else:
+            assert "extend it on the instrument page" in warnings[0]
+            assert cdi_instrument.max_length == 10
