@@ -47,6 +47,10 @@ def _render_cdi_page(request, experiment, subject_data, form):
     return HttpResponse(t.render(c))
 
 
+class MissingDemographicsError(ValueError):
+    """The participant's age or sex, needed to score the CDI, wasn't recorded."""
+
+
 def _item_bank(instrument):
     package = cdi_package.load(instrument)
     return package, cat.make_item_bank(*package.irt("all"))
@@ -60,6 +64,10 @@ def _participant_sex(subject_data, experiment):
     answer = AnswerRadio.objects.filter(
         subject_data=subject_data, question__question_type="sex"
     ).first()
+    if answer is None:
+        raise MissingDemographicsError(
+            f"Participant {subject_data.pk} has no answer to the sex question."
+        )
     choices = (
         Question.objects.filter(experiment=experiment, question_type="sex")
         .first()
@@ -71,13 +79,14 @@ def _participant_sex(subject_data, experiment):
 
 def _participant_age(subject_data):
     """Return the participant's age in whole months on the day they took part."""
-    dob = datetime.date.fromisoformat(
-        AnswerText.objects.filter(
-            subject_data=subject_data, question__question_type="age"
+    answer = AnswerText.objects.filter(
+        subject_data=subject_data, question__question_type="age"
+    ).first()
+    if answer is None:
+        raise MissingDemographicsError(
+            f"Participant {subject_data.pk} has no answer to the age question."
         )
-        .first()
-        .body
-    )
+    dob = datetime.date.fromisoformat(answer.body)
     return round((subject_data.created.date() - dob).days / (365 / 12))
 
 
@@ -93,6 +102,9 @@ def estimate_cdi(run_uuid):
 
     Returns:
         The estimate, or ``None`` while calibration is pending.
+
+    Raises:
+        MissingDemographicsError: If the age or sex answer is missing.
 
     """
     subject_data, experiment = _resolve_context(run_uuid)
@@ -188,7 +200,13 @@ def cdi_submit(request, run_uuid):
         if count_unique < experiment.num_words:
             request.session[_SK_IRT_RUN] = irt_run + 1
             return cdi_generate_next_item(request, run_uuid)
-        estimate_cdi(run_uuid)
+        try:
+            estimate_cdi(run_uuid)
+        except MissingDemographicsError as exc:
+            logger.error("Can't score the CDI: %s", exc)
+            return HttpResponseRedirect(
+                reverse("experiments:experimentError", args=(run_uuid,))
+            )
         if ListItem.objects.filter(experiment=experiment):
             return proceed_to_experiment(experiment, run_uuid)
         return HttpResponseRedirect(

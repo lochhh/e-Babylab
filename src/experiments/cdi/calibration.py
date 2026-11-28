@@ -327,7 +327,7 @@ def calibrate_instrument(instrument_id: int) -> None:
         SubjectData,
     )
     from . import package as cdi_package
-    from .run import estimate_cdi
+    from .run import MissingDemographicsError, estimate_cdi
 
     rows = Instrument.objects.filter(pk=instrument_id)
     rows.update(status=Instrument.CALIBRATING, error="")
@@ -367,4 +367,7 @@ def calibrate_instrument(instrument_id: int) -> None:
         experiment__instrument=instrument, cdi_flags__contains="pending_calibration"
     )
     for subject_id in pending.values_list("pk", flat=True):
-        estimate_cdi(subject_id)
+        try:
+            estimate_cdi(subject_id)
+        except MissingDemographicsError as exc:
+            logger.error("Can't re-score: %s", exc)
