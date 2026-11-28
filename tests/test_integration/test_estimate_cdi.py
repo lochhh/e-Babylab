@@ -168,3 +168,44 @@ def test_estimate_waits_for_calibration_then_is_filled_in(
         cdi_instrument.refresh_from_db()
         cdi_instrument.method_revision = cat.METHOD_REVISION
         cdi_instrument.save()
+
+
+def _drop_answer(subject, question_type):
+    from experiments.models import AnswerRadio, AnswerText
+
+    model = AnswerText if question_type == "age" else AnswerRadio
+    model.objects.filter(
+        subject_data=subject, question__question_type=question_type
+    ).delete()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("question_type", ["age", "sex"])
+def test_missing_age_or_sex_answer_is_reported(cdi_subject_factory, question_type):
+    """Scoring without the participant's age or sex fails with a clear reason."""
+    from experiments.cdi.run import MissingDemographicsError
+
+    subject = cdi_subject_factory([(k, True) for k in range(LENGTH)])
+    _drop_answer(subject, question_type)
+
+    with pytest.raises(MissingDemographicsError, match=question_type):
+        estimate_cdi(subject.pk)
+
+
+@pytest.mark.django_db
+def test_rescoring_skips_participants_without_age(cdi_subject_factory, cdi_instrument):
+    """A pending participant who can't be scored doesn't stop the others."""
+    answers = [(k, True) for k in range(LENGTH)]
+    unscorable = cdi_subject_factory(answers)
+    scorable = cdi_subject_factory(answers)
+    for subject in (unscorable, scorable):
+        subject.cdi_flags = "pending_calibration"
+        subject.save()
+    _drop_answer(unscorable, "age")
+
+    calibrate_instrument.call(cdi_instrument.pk)
+
+    scorable.refresh_from_db()
+    unscorable.refresh_from_db()
+    assert scorable.cdi_estimate is not None
+    assert unscorable.cdi_flags == "pending_calibration"

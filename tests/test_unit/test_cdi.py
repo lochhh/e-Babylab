@@ -102,3 +102,20 @@ def test_invalid_submission_shows_the_word_again(
     assert response.status_code == 200
     assert word in response.content.decode()
     assert not CdiResult.objects.filter(subject=subject).exists()
+
+
+@pytest.mark.django_db
+def test_missing_sex_answer_shows_the_error_page(client, cdi_subject_factory, caplog):
+    """If no sex answer was recorded, the participant sees the error page."""
+    from experiments.models import AnswerRadio
+
+    subject = cdi_subject_factory(num_words=5)
+    AnswerRadio.objects.filter(subject_data=subject).delete()
+
+    _start(client, subject)
+    for _ in range(5):
+        response = _answer(client, subject, True)
+
+    assert response.status_code == 302
+    assert response.url == reverse("experiments:experimentError", args=(subject.pk,))
+    assert "no answer to the sex question" in caplog.text
