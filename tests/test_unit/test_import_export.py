@@ -616,6 +616,9 @@ class TestImportFromZip:
             for f in Instrument._CSV_FILE_FIELDS
             if getattr(instr, f"{f}_id") is not None
         ]
+        Experiment.objects.filter(instrument__instr_name="new-instr").update(
+            instrument=None
+        )
         Instrument.objects.filter(instr_name="new-instr").delete()
         FilerFile.objects.filter(pk__in=instr_file_pks).delete()
 
@@ -648,6 +651,9 @@ class TestImportFromZip:
             for f in Instrument._CSV_FILE_FIELDS
             if getattr(instr, f"{f}_id") is not None
         ]
+        Experiment.objects.filter(instrument__instr_name="folder-check").update(
+            instrument=None
+        )
         Instrument.objects.filter(instr_name="folder-check").delete()
         FilerFile.objects.filter(pk__in=instr_file_pks).delete()
 

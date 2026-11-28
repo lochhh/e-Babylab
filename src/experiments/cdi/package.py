@@ -3,6 +3,8 @@
 Packages are built by ``build_cdi_instrument.R``.
 """
 
+import datetime
+import functools
 import hashlib
 import io
 import json
@@ -340,3 +342,103 @@ def read_package(data: bytes) -> Package:
         norm_arrays=norm_arrays,
         irt_arrays=irt_arrays,
     )
+
+
+# --- Registering and loading instruments (Django) ------------------------------------
+
+DEFAULT_MAX_LENGTH = 50
+
+
+class DuplicatePackageError(PackageError):
+    """The package's build is already registered."""
+
+    def __init__(self, existing):
+        """Keep the existing instrument so callers can point to it.
+
+        Args:
+            existing: The registered :class:`~experiments.models.Instrument`.
+
+        """
+        self.existing = existing
+        super().__init__([f"This package is already registered as {existing}."])
+
+
+@functools.lru_cache(maxsize=16)
+def _load(pk: int, name: str) -> Package:
+    from ..models import Instrument
+
+    with Instrument.objects.get(pk=pk).package.open("rb") as f:
+        return read_package(f.read())
+
+
+def load(instrument) -> Package:
+    """Return an instrument's parsed package, parsing each package once per process.
+
+    Instruments are never edited in place, so the cache never goes stale.
+
+    Args:
+        instrument: An :class:`~experiments.models.Instrument` with a package.
+
+    Returns:
+        The parsed package.
+
+    """
+    return _load(instrument.pk, instrument.package.name)
+
+
+def register(data: bytes, filename: str, max_length: int | None = None):
+    """Validate a package, register it as a new instrument and queue its calibration.
+
+    Args:
+        data: The ``.cdi.zip`` bytes.
+        filename: Name to store the package under.
+        max_length: Longest test length to calibrate (default 50), capped at the
+            number of words.
+
+    Returns:
+        The new :class:`~experiments.models.Instrument`, ``calibrating``.
+
+    Raises:
+        PackageError: If the package is invalid.
+        DuplicatePackageError: If this build is already registered; nothing is stored.
+
+    """
+    from django.core.files.base import ContentFile
+
+    from ..models import Instrument
+    from .calibration import MIN_LENGTH, calibrate_instrument
+
+    package = read_package(data)
+    language, form, measure, data_hash, script_version = package.identity
+    existing = Instrument.objects.filter(
+        language=language,
+        form=form,
+        measure=measure,
+        data_hash=data_hash,
+        script_version=script_version,
+    ).first()
+    if existing:
+        raise DuplicatePackageError(existing)
+    meta = package.meta
+    instrument = Instrument(
+        instr_name=f"{language} {form} {measure}",
+        language=language,
+        form=form,
+        measure=measure,
+        n_words=package.n_words,
+        age_min=package.ages[0],
+        age_max=package.ages[-1],
+        wordbank_retrieved=datetime.date.fromisoformat(meta["wordbank_retrieved"]),
+        n_children=len(package.cohort.total),
+        script_version=script_version,
+        data_hash=data_hash,
+        split_seed=meta["split_seed"],
+        max_length=max(
+            MIN_LENGTH, min(max_length or DEFAULT_MAX_LENGTH, package.n_words)
+        ),
+        status=Instrument.CALIBRATING,
+    )
+    instrument.package.save(filename, ContentFile(data), save=False)
+    instrument.save()
+    calibrate_instrument.enqueue(instrument.pk)
+    return instrument

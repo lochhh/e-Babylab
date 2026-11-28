@@ -82,6 +82,25 @@ def fixture_package_bytes():
     return _CDI_PACKAGE.read_bytes()
 
 
+@pytest.fixture(scope="session")
+def cdi_instrument(
+    django_db_setup, django_db_blocker, _tmp_media, fixture_package_bytes
+):
+    """The fixture package registered and calibrated for 5-10 items.
+
+    Session-scoped: registered and calibrated once (the immediate task backend runs the
+    calibration inline). Tests that change it must do so inside their own transaction.
+    """
+    from experiments.cdi import package as cdi_package
+
+    with django_db_blocker.unblock():
+        instrument = cdi_package.register(
+            fixture_package_bytes, "norwegian-ws-production-fixture.cdi.zip", 10
+        )
+        instrument.refresh_from_db()
+        return instrument
+
+
 _NORWEGIAN_WS = pathlib.Path(__file__).parent / "data" / "norwegian-ws-production"
 _NORWEGIAN_WS_FILES = {
     "words_list": "word_list-norwegian-ws-production.csv",

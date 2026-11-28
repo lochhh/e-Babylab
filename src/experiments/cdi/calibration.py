@@ -5,14 +5,20 @@ Wordbank children, then fits ``true total ~ alpha + beta * mode`` for every test
 length, age and sex.
 """
 
+import dataclasses
+import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from django.db import transaction
+from django.tasks import task
 
 from . import cat
 from .package import SEXES, Package
+
+logger = logging.getLogger(__name__)
 
 MIN_LENGTH = 5
 MIN_CELL = 3  # fewer children (or no spread in the mode): borrow the nearest fitted age
@@ -298,3 +304,67 @@ def run_calibration(
     )
     _, final = fit(np.arange(len(cohort.total)), "all")
     return final, quality
+
+
+# --- Background task (Django) ---------------------------------------------------------
+
+
+@task
+def calibrate_instrument(instrument_id: int) -> None:
+    """Calibrate an instrument up to its max_length and store calibration and quality.
+
+    Sets the status to ``ready`` (tagged with ``cat.METHOD_REVISION``) or ``failed``
+    with the error, then re-scores participants left with ``pending_calibration``.
+
+    Args:
+        instrument_id: Primary key of the instrument.
+
+    """
+    from ..models import (
+        Instrument,
+        InstrumentCalibration,
+        InstrumentQuality,
+        SubjectData,
+    )
+    from . import package as cdi_package
+    from .run import estimate_cdi
+
+    rows = Instrument.objects.filter(pk=instrument_id)
+    rows.update(status=Instrument.CALIBRATING, error="")
+    instrument = rows.get()
+    try:
+        fits, quality = run_calibration(
+            cdi_package.load(instrument), instrument.max_length
+        )
+    except Exception as exc:
+        logger.exception("Calibrating instrument %s failed", instrument_id)
+        rows.update(status=Instrument.FAILED, error=str(exc) or type(exc).__name__)
+        return
+    with transaction.atomic():
+        instrument.instrumentcalibration_set.all().delete()
+        instrument.instrumentquality_set.all().delete()
+        InstrumentCalibration.objects.bulk_create(
+            InstrumentCalibration(
+                instrument=instrument,
+                length=f.length,
+                sex=f.sex,
+                age=f.age,
+                alpha=f.alpha,
+                beta=f.beta,
+                n=f.n,
+                flags=",".join(f.flags),
+            )
+            for f in fits
+        )
+        InstrumentQuality.objects.bulk_create(
+            InstrumentQuality(instrument=instrument, **dataclasses.asdict(q))
+            for q in quality
+        )
+        rows.update(
+            status=Instrument.READY, method_revision=cat.METHOD_REVISION, error=""
+        )
+    pending = SubjectData.objects.filter(
+        experiment__instrument=instrument, cdi_flags__contains="pending_calibration"
+    )
+    for subject_id in pending.values_list("pk", flat=True):
+        estimate_cdi(subject_id)
