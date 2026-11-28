@@ -1,6 +1,6 @@
 # CDI Instrument Package and Server-Side Calibration — Design
 
-Status: approved (2026-11-27); implementation on hold
+Status: approved (2026-11-27); implementation in progress
 
 ## Why
 
@@ -244,15 +244,17 @@ breaks running studies.
 add permission on `Instrument`. That's configuration, not new code.
 
 **Scoring.** `estimate_cdi()` uses `cdi.cat` with the calibration for (`num_words`, sex, age). It stores the
-estimate, plus the mode and an out-of-range-age flag on `SubjectData` (or with the CDI results), so later re-scoring
-is possible.
+estimate, plus the mode and flags on `SubjectData`, so later re-scoring is possible. If the instrument has no calibration for
+the current `METHOD_REVISION` (just uploaded, imported or recalibrating), the mode is stored, the estimate left
+empty and a `pending_calibration` flag set; the calibration job re-scores those participants when it finishes.
 
 **Experiment import/export.** `import_export.py` today bundles the instrument's CSV files and matches instruments by
 `instr_name`. It changes to:
 - **Export** includes the instrument's `.cdi.zip` package and its `max_length`.
 - **Import** matches on the package identity (`language`, `form`, `measure`, `data_hash`, `script_version`), not the
   name. If that instrument is registered, the experiment links to it. If not, import registers the package with the
-  exported `max_length` and queues calibration; the experiment can't run until the instrument is `ready`.
+  exported `max_length` and queues calibration. Participants can take the CDI meanwhile; their estimates are
+  filled in when calibration finishes (see Scoring).
   Registering needs the add permission on `Instrument`; without it, import fails with a message saying so.
 - **Old exports** (with the 14 CSVs) import without an instrument, with a warning to choose one, as for experiments
   whose instruments the migration drops (Decision 1).
@@ -302,7 +304,8 @@ is possible.
 
 ## Left to the builder
 
-- Storage of package contents (related tables vs JSON fields), and model/migration details.
+- Model/migration details. *(Decided:* the package zip stays as a stored file, parsed once per process since
+  instruments never change; only calibration and quality results get tables.*)*
 - Retry policy, and how the dropdown shows `calibrating`/`failed`.
 - Admin layout for upload, quality and warnings.
 - Exact R script arguments and logging.
