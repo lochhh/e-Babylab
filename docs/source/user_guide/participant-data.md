@@ -24,4 +24,4 @@ The **CDI estimate** is the participant's estimated full-CDI score (number of wo
 - `fallback`: too few Wordbank children of this age and sex to fit a calibration, so the nearest age's was used.
 - `pending_calibration`: the instrument was still calibrating, so the estimate is empty for now; it is filled in when calibration finishes.
 
-If two CDI items share a word (e.g. a word listed in two categories), the second appears in the report as `word [item id]`.
+In the participant report, each CDI answer's column is named `word [item id]` (e.g. `mamma [12]`), using the Wordbank item id, so items that share a word stay apart.
