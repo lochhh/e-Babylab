@@ -73,3 +73,52 @@ class TestFileIconUrlPatch:
             mock_ctx.return_value = {"icon_url": "/static/icon.svg"}
             _call_tag(fake_file)
         assert fake_file._file_icon_url_safe_cache == "/static/icon.svg"
+
+
+@pytest.mark.django_db
+def test_post_migrate_requeues_outdated_calibrations(monkeypatch):
+    """After migrate, ready or failed instruments from an older revision are queued."""
+    import datetime
+    from types import SimpleNamespace
+
+    from django.apps import apps
+    from django.db.models.signals import post_migrate
+
+    from experiments.cdi import calibration, cat
+    from experiments.models import Instrument
+
+    def make(name, status, revision, data_hash="b" * 64):
+        return Instrument.objects.create(
+            instr_name=name,
+            language=name,
+            form="WS",
+            measure="production",
+            data_hash=data_hash,
+            script_version="1",
+            wordbank_retrieved=datetime.date(2026, 11, 27),
+            status=status,
+            method_revision=revision,
+        )
+
+    outdated = make("outdated", Instrument.READY, cat.METHOD_REVISION - 1)
+    failed = make("failed", Instrument.FAILED, cat.METHOD_REVISION - 1)
+    make("current", Instrument.READY, cat.METHOD_REVISION)
+    make("running", Instrument.CALIBRATING, cat.METHOD_REVISION - 1)
+    make("never-calibrated", Instrument.FAILED, None)
+    make("legacy", Instrument.CALIBRATING, None, data_hash="")
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+
+    post_migrate.send(
+        sender=apps.get_app_config("experiments"),
+        app_config=apps.get_app_config("experiments"),
+        verbosity=0,
+        interactive=False,
+        using="default",
+        apps=apps,
+        plan=[],
+    )
+
+    assert sorted(queued) == sorted([outdated.pk, failed.pk])
