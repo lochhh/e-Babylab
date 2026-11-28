@@ -144,11 +144,21 @@ class TestCustomIndexDashboard:
 
         dashboard = CustomIndexDashboard()
         dashboard.init_with_context(None)
-        assert len(dashboard.children) == 4
+        assert len(dashboard.children) == 5
         assert isinstance(dashboard.children[0], modules.RecentActions)
-        assert isinstance(dashboard.children[1], modules.ModelList)
-        assert isinstance(dashboard.children[2], modules.ModelList)
-        assert isinstance(dashboard.children[3], modules.ModelList)
+        for child in dashboard.children[1:]:
+            assert isinstance(child, modules.ModelList)
+
+    def test_background_tasks_have_their_own_group(self):
+        """Task results are listed under "Background tasks", not "Experiments"."""
+        from config.dashboard import CustomIndexDashboard
+
+        dashboard = CustomIndexDashboard()
+        dashboard.init_with_context(None)
+        groups = {child.title: child for child in dashboard.children[1:]}
+
+        assert "django_tasks_db.*" in groups["Experiments"].exclude
+        assert list(groups["Background tasks"].models) == ["django_tasks_db.*"]
 
 
 # ---------------------------------------------------------------------------

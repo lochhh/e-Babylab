@@ -35,7 +35,7 @@ class CustomIndexDashboard(Dashboard):
             )
         )
 
-        # list all models except for django.contrib, filer, and easy_thumbnails
+        # list all models except for django.contrib, filer, easy_thumbnails and tasks
         self.children.append(
             modules.ModelList(
                 title="Experiments",
@@ -45,6 +45,7 @@ class CustomIndexDashboard(Dashboard):
                     "django.contrib.*",
                     "filer.*",
                     "easy_thumbnails.*",
+                    "django_tasks_db.*",
                 ),
             )
         )
@@ -57,5 +58,15 @@ class CustomIndexDashboard(Dashboard):
                 column=1,
                 models=("filer.*",),
                 exclude=("filer.models.thumbnailoptionmodels.*",),
+            )
+        )
+
+        # background jobs (CDI calibration); only superusers can see these
+        self.children.append(
+            modules.ModelList(
+                title="Background tasks",
+                collapsible=False,
+                column=1,
+                models=("django_tasks_db.*",),
             )
         )
