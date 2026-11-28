@@ -678,9 +678,8 @@ class InstrumentAdmin(admin.ModelAdmin):
             )
             return
         if "max_length" in form.changed_data:
-            obj.status = Instrument.CALIBRATING
             obj.save()
-            calibration.calibrate_instrument.enqueue(obj.pk)
+            calibration.queue_calibration(obj)
             return
         obj.save()
 
@@ -743,11 +742,17 @@ class InstrumentAdmin(admin.ModelAdmin):
 
     @admin.action(description="Recalibrate selected instruments")
     def recalibrate(self, request, queryset):
-        """Queue calibration where something has changed; skip the rest."""
+        """Queue calibration where something has changed; skip the rest.
+
+        An instrument shown as calibrating is restarted, in case its worker stopped.
+        """
         queued, skipped = [], []
         for instrument in queryset:
-            if instrument.needs_calibration():
-                calibration.calibrate_instrument.enqueue(instrument.pk)
+            if (
+                instrument.needs_calibration()
+                or instrument.status == Instrument.CALIBRATING
+            ):
+                calibration.queue_calibration(instrument)
                 queued.append(str(instrument))
             else:
                 skipped.append(str(instrument))

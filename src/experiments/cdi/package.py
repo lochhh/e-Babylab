@@ -431,7 +431,7 @@ def register(
     from django.core.files.base import ContentFile
 
     from ..models import Instrument
-    from .calibration import MIN_LENGTH, calibrate_instrument
+    from . import calibration
 
     package = read_package(data)
     existing = find_registered(package)
@@ -454,10 +454,11 @@ def register(
     instrument.data_hash = data_hash
     instrument.split_seed = meta["split_seed"]
     instrument.max_length = max(
-        MIN_LENGTH, min(max_length or DEFAULT_MAX_LENGTH, package.n_words)
+        calibration.MIN_LENGTH,
+        min(max_length or DEFAULT_MAX_LENGTH, package.n_words),
     )
     instrument.status = Instrument.CALIBRATING
     instrument.package.save(filename, ContentFile(data), save=False)
     instrument.save()
-    calibrate_instrument.enqueue(instrument.pk)
+    calibration.queue_calibration(instrument)
     return instrument

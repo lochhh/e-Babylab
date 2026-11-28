@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from django.db import transaction
 from django.tasks import task
+from django.utils import timezone
 
 from . import cat
 from .package import SEXES, Package
@@ -309,6 +310,24 @@ def run_calibration(
 # --- Background task (Django) ---------------------------------------------------------
 
 
+def queue_calibration(instrument) -> None:
+    """Mark an instrument as calibrating and queue its calibration task.
+
+    Marking it first keeps a second request (e.g. another deploy's migrate) from
+    queueing the same work again.
+
+    Args:
+        instrument: The :class:`~experiments.models.Instrument` to calibrate.
+
+    """
+    instrument.status = instrument.CALIBRATING
+    instrument.calibration_started = timezone.now()
+    type(instrument).objects.filter(pk=instrument.pk).update(
+        status=instrument.status, calibration_started=instrument.calibration_started
+    )
+    calibrate_instrument.enqueue(instrument.pk)
+
+
 @task
 def calibrate_instrument(instrument_id: int) -> None:
     """Calibrate an instrument up to its max_length and store calibration and quality.
@@ -330,7 +349,9 @@ def calibrate_instrument(instrument_id: int) -> None:
     from .run import MissingDemographicsError, estimate_cdi
 
     rows = Instrument.objects.filter(pk=instrument_id)
-    rows.update(status=Instrument.CALIBRATING, error="")
+    rows.update(
+        status=Instrument.CALIBRATING, error="", calibration_started=timezone.now()
+    )
     instrument = rows.get()
     try:
         fits, quality = run_calibration(

@@ -51,6 +51,8 @@ services:
       - db
       - web
     command: "sh -c './wait-for-it.sh db:5432 -- python manage.py db_worker'"
+    # db_worker finishes its current task on SIGTERM; give a calibration time to end.
+    stop_grace_period: 30m
     env_file: ./.env
     environment:
       - DJANGO_ENV=dev

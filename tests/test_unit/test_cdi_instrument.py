@@ -1,9 +1,11 @@
 """Tests for package-based instruments: model rules, registration, calibration task."""
 
+import datetime
 from types import SimpleNamespace
 
 import pytest
 from django.db.models import ProtectedError
+from django.utils import timezone
 
 from experiments.cdi import calibration, cat
 from experiments.cdi import package as cdi_package
@@ -11,15 +13,17 @@ from experiments.models import Instrument, InstrumentCalibration, InstrumentQual
 
 
 @pytest.mark.parametrize(
-    ("status", "revision", "requested", "expected"),
+    ("status", "revision", "requested", "started_minutes_ago", "expected"),
     [
-        ("ready", cat.METHOD_REVISION, None, False),
-        ("ready", cat.METHOD_REVISION, 10, False),
-        ("ready", cat.METHOD_REVISION - 1, None, True),
-        ("ready", None, None, True),
-        ("ready", cat.METHOD_REVISION, 20, True),
-        ("failed", cat.METHOD_REVISION, None, True),
-        ("calibrating", cat.METHOD_REVISION - 1, None, False),
+        ("ready", cat.METHOD_REVISION, None, None, False),
+        ("ready", cat.METHOD_REVISION, 10, None, False),
+        ("ready", cat.METHOD_REVISION - 1, None, None, True),
+        ("ready", None, None, None, True),
+        ("ready", cat.METHOD_REVISION, 20, None, True),
+        ("failed", cat.METHOD_REVISION, None, None, True),
+        ("calibrating", cat.METHOD_REVISION - 1, None, 5, False),
+        ("calibrating", None, None, 120, True),
+        ("calibrating", None, None, None, True),
     ],
     ids=[
         "nothing-changed",
@@ -28,16 +32,45 @@ from experiments.models import Instrument, InstrumentCalibration, InstrumentQual
         "never-calibrated",
         "longer-max-length",
         "failed",
-        "already-calibrating",
+        "calibrating-now",
+        "calibrating-too-long",
+        "calibrating-never-started",
     ],
 )
 def test_needs_calibration(
-    instrument_row_factory, status, revision, requested, expected
+    instrument_row_factory, status, revision, requested, started_minutes_ago, expected
 ):
-    """Recalibration runs only after a failure, a revision change or a longer test."""
-    instrument = instrument_row_factory(status=status, method_revision=revision)
+    """Recalibration runs after a failure, a revision change, a longer test, or a run
+    that has taken far longer than calibration does (its worker was stopped).
+    """
+    started = (
+        None
+        if started_minutes_ago is None
+        else timezone.now() - datetime.timedelta(minutes=started_minutes_ago)
+    )
+    instrument = instrument_row_factory(
+        status=status, method_revision=revision, calibration_started=started
+    )
 
     assert instrument.needs_calibration(requested) is expected
+
+
+def test_queue_calibration_marks_the_instrument(instrument_row_factory, monkeypatch):
+    """Queueing sets the status to calibrating straight away, with the time."""
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+    instrument = instrument_row_factory(status=Instrument.FAILED)
+
+    calibration.queue_calibration(instrument)
+
+    instrument.refresh_from_db()
+    assert queued == [instrument.pk]
+    assert instrument.status == Instrument.CALIBRATING
+    assert timezone.now() - instrument.calibration_started < datetime.timedelta(
+        minutes=1
+    )
 
 
 def test_str_names_language_form_measure_and_wordbank_month(instrument_row_factory):
