@@ -76,10 +76,14 @@ The **Templates** section provides a "What You See Is What You Get" (_WYSIWYG ed
 CDI Administration
 :::
 
-The **CDI Administration** section allows users to optionally administer adaptive, short-form CDIs ([Chai et al., 2020](https://doi.org/10.1044/2020_JSLHR-20-00361); [Mayor & Mani, 2019](https://doi.org/10.3758/s13428-018-1146-0)) alongside an experimental task, or as an experiment itself (without an experimental task). Two **`Assessment types`** are available: production or comprehension. This should match the selected CDI `Instrument`. **`Vocabulary checklist length`** determines how many CDI items will be administered. See also [Instrument Administration](instrument-administration.md) for how to add an Instrument.
+The **CDI Administration** section allows users to optionally administer adaptive, short-form CDIs ([Chai et al., 2020](https://doi.org/10.1044/2020_JSLHR-20-00361); [Mayor & Mani, 2019](https://doi.org/10.3758/s13428-018-1146-0)) alongside an experimental task, or as an experiment itself (without an experimental task). Choose the CDI **`Instrument`**; its name says whether it measures production or comprehension (e.g. _Norwegian WG comprehension · Wordbank 2026-11_). Only instruments that have finished calibrating are listed. See also [Instrument Administration](instrument-administration.md) for how to add an Instrument.
+
+**`Vocabulary checklist length`** determines how many CDI items will be administered. It must be between 5 and the instrument's longest calibrated test (50 items unless it was changed on the instrument page).
+
+Instruments marked ⚠️ have quality warnings at the experiment's test length: their estimates were poor for some ages when e-Babylab checked them on held-out Wordbank children. See the instrument page for details before choosing one. The marks follow the saved test length, so save the experiment after changing it to update them.
 
 :::{important}
-It is necessary to obtain information on the participant's age and sex in the participant form (configured in Demographic Information) as this is required to compute CDI estimates for the participant. The accepted age range must also match what is in the data files of the selected Instrument.
+It is necessary to obtain information on the participant's age and sex in the participant form (configured in Demographic Information) as this is required to compute CDI estimates for the participant. Participants whose age is outside the ages covered by the instrument are scored with the nearest covered age, and their estimate is flagged `age_out_of_range`.
 :::
 
 (target-consent-form)=

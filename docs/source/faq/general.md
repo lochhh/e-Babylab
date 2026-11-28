@@ -56,9 +56,9 @@ Participants' IP addresses are not stored anywhere.
 
 ## How do I share/duplicate an experiment?
 
-Use the **Export** button on the Experiment Admin page. This downloads a `.zip` file that bundles the complete experiment configuration together with all media stimuli (audio, visual, and loading image) and, if applicable, the CDI instrument and its parameter files.
+Use the **Export** button on the Experiment Admin page. This downloads a `.zip` file that bundles the complete experiment configuration together with all media stimuli (audio, visual, and loading image) and, if applicable, the CDI instrument's package.
 
-This `.zip` file can then be imported into e-Babylab on the same or a different instance using the **Import** button on the Experiment Admin page. During import, media files are stored under `experiments/<experiment name>/` in the file manager if they do not already exist in the `experiments/` folder. If a CDI instrument with the same name already exists on the target instance it is reused; otherwise a new instrument is created, with parameter files stored under `instruments/<instrument name>/`. If an experiment with the same name already exists, the imported experiment is renamed with a `copy` suffix (e.g. `My Experiment copy`, `My Experiment copy 1`, etc.).
+This `.zip` file can then be imported into e-Babylab on the same or a different instance using the **Import** button on the Experiment Admin page. During import, media files are stored under `experiments/<experiment name>/` in the file manager if they do not already exist in the `experiments/` folder. If the same build of the CDI instrument is already on the target instance it is reused; otherwise the bundled package is added as a new instrument and calibrated (this needs permission to add instruments). Exports from before CDI instruments became packages import without their instrument, and you are asked to choose one. If an experiment with the same name already exists, the imported experiment is renamed with a `copy` suffix (e.g. `My Experiment copy`, `My Experiment copy 1`, etc.).
 
 ## Can I modify the HTML templates to skip the participant page?
 

@@ -3,24 +3,33 @@
 
 e-Babylab provides the option to administer adaptive, short-form versions of the MacArthur–Bates Communicative Development Inventories (CDIs) as a part of each experiment. CDIs (termed _Instruments_ in e-Babylab) are administered via item response theory and CDI estimates are computed based on prior CDI data (retrieved from [Wordbank](http://wordbank.stanford.edu/)) from children with matching key demographics ([Chai et al., 2020](https://doi.org/10.1044/2020_JSLHR-20-00361); [Mayor & Mani, 2019](https://doi.org/10.3758/s13428-018-1146-0)).
 
-The CDI instruments a user has access to (i.e., has permission to change or delete) are shown in the Instrument Admin.
+Instruments are shared by everyone on an e-Babylab server. Only users with permission to add instruments can upload one.
 
-:::{figure} https://github.com/user-attachments/assets/ba265860-ffec-4c41-8e4e-d78857c012fe
-:alt: Instrument Admin
+## Adding an Instrument
 
-Instrument Admin
-:::
+An Instrument is a single package file (`.cdi.zip`) built from Wordbank data by an R script. To add one:
 
-To add an Instrument, a user will need to:
+1. **Get a Redivis API token.** Wordbank data is served through [Redivis](https://redivis.com). Create an API token with data read scopes (`data.metadata` and `data`) in your Redivis workspace settings, and set it as the environment variable `REDIVIS_API_TOKEN` (for example, add `REDIVIS_API_TOKEN=...` to your `~/.Renviron` file).
+2. **Run the R script.** Download the R script linked on the Add Instrument page. Set `LANGUAGE` (Wordbank's language name, e.g. `English (American)`), `FORM` (`WS` or `WG`) and `MEASURE` (`production`, or `comprehension` for WG) at the top of the script, or pass them as arguments:
 
-1. Download the R script provided.
-2. Edit `lang` (language), `type` (CDI type: WS or WG), and `resp` (comprehension or production) in the R script accordingly.
-3. Run the R script to generate the required data files.
-4. Upload the data files to e-Babylab.
-5. Specify the location for each file in the Add Instrument form.
+   ```bash
+   Rscript build_cdi_instrument.R "English (American)" WS production
+   ```
 
-:::{figure} https://github.com/user-attachments/assets/3cee9f00-117f-4d74-9c79-9924205571bd
-:alt: Add Instrument form
+   The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. The largest instruments take about 10 minutes.
+3. **Upload the package** on the Add Instrument page. You can also choose the longest test length to calibrate (default 50 items).
+4. **Wait for "ready".** e-Babylab checks the package, then calibrates the instrument in the background, which takes a few minutes. Its status shows _calibrating_, then _ready_ (or _failed_, with the reason). Only ready instruments can be chosen for an experiment.
 
-Add Instrument form
-:::
+Uploading a package that is already on the server shows the existing instrument instead of adding a copy. A package built from newer Wordbank data is a new instrument; experiments keep the instrument they were set up with.
+
+## Calibration and quality
+
+When an instrument is added, e-Babylab runs its own adaptive test on the Wordbank children in the package and fits how the test's raw score relates to each child's full-CDI score, separately for every test length, age and sex. It also checks the result on children held out from the fit, comparing it with simply guessing each child's score from their age and sex.
+
+The instrument page shows this check by test length and age: the number of held-out children, the correlation (r) and the error (RMSE, in words) of the estimates, and the error of the age-and-sex guess. Ages are marked ⚠️ when r is below .9 or the error is at least 80% of the age-and-sex guess's error. The page also lists calibration cells with fewer than 20 children. Instruments with any such warning at an experiment's test length are marked ⚠️ in the experiment's instrument list.
+
+**Test length.** An instrument is calibrated for 5 items up to its longest calibrated test length. To use a longer test, increase the instrument's longest calibrated test on its page; e-Babylab recalibrates it in the background. This length can't be lowered.
+
+**Recalibrate.** The _Recalibrate_ action on the Instrument list re-runs the calibration, but only when something has changed: the last run failed, a longer test length was requested, or e-Babylab's scoring method has changed since. After an update that changes the scoring method, instruments are recalibrated automatically. Participants who finish the CDI while an instrument is calibrating get their estimate once calibration finishes.
+
+**Known limitation.** Estimates for late talkers (children who know far fewer words than others their age) tend to be too high, because few Wordbank children of that age answer "no" to the easier words. This is planned to improve in a later version of the R script.
