@@ -213,8 +213,8 @@ def _check_meta(meta: dict[str, Any], problems: list[str]) -> None:
     if meta["max_total"] < meta["n_words"]:
         problems.append("max_total can't be lower than n_words.")
     ages = meta["ages"]
-    if not ages or ages != list(range(ages[0], ages[0] + len(ages))):
-        problems.append("Ages must be contiguous whole months.")
+    if not ages or ages != sorted(set(ages)):
+        problems.append("Ages must be whole months, sorted and without repeats.")
 
 
 def _norm_arrays(

@@ -19,7 +19,7 @@ Participant data view
 
 The **CDI estimate** is the participant's estimated full-CDI score (number of words). The **CDI mode** is the raw score the adaptive test produced before calibration, kept so that estimates can be recomputed. **CDI flags** lists anything to bear in mind:
 
-- `age_out_of_range`: the participant's age is outside the instrument's ages, so the nearest covered age was used.
+- `nearest_age`: the instrument has no norms for the participant's age (it is outside the instrument's ages, or in a month left out for too few Wordbank children), so the nearest age with norms was used.
 - `small_cell`: the calibration for this test length, age and sex was fitted on fewer than 20 Wordbank children.
 - `fallback`: too few Wordbank children of this age and sex to fit a calibration, so the nearest age's was used.
 - `pending_calibration`: the instrument was still calibrating, so the estimate is empty for now; it is filled in when calibration finishes.

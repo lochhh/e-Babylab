@@ -131,6 +131,34 @@ def package_variant(fixture_package_bytes):
     return _variant
 
 
+@pytest.fixture(scope="session")
+def gapped_package_bytes(fixture_package_bytes):
+    """The fixture package without age 23: norms for 22 and 24 only."""
+    import hashlib
+
+    src = zipfile.ZipFile(io.BytesIO(fixture_package_bytes))
+    members = {name: src.read(name).decode() for name in src.namelist()}
+
+    def drop_age(text, column):
+        lines = text.splitlines(keepends=True)
+        return lines[0] + "".join(
+            line for line in lines[1:] if line.split(",")[column] != "23"
+        )
+
+    members["children.csv"] = drop_age(members["children.csv"], 1)
+    members["norms.csv"] = drop_age(members["norms.csv"], 3)
+    meta = json.loads(members["instrument.json"])
+    meta["ages"] = [22, 24]
+    meta["n_children"] = members["children.csv"].count("\n") - 1
+    meta["data_hash"] = hashlib.sha256(members["children.csv"].encode()).hexdigest()
+    members["instrument.json"] = json.dumps(meta)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as dst:
+        for name, text in members.items():
+            dst.writestr(name, text)
+    return buf.getvalue()
+
+
 @pytest.fixture
 def instrument_row_factory(db):
     """Create package-style Instrument rows (no package file) with given fields."""
@@ -168,8 +196,6 @@ def cdi_subject_factory(db, user, cdi_instrument):
     """
     from experiments.cdi import package as cdi_package
 
-    package = cdi_package.load(cdi_instrument)
-
     def _create(
         answers=(),
         age=23,
@@ -177,9 +203,11 @@ def cdi_subject_factory(db, user, cdi_instrument):
         choices="female, male",
         num_words=10,
         with_list=False,
+        instrument=None,
     ):
+        instrument = instrument or cdi_instrument
         experiment = exp_models.Experiment.objects.create(
-            user=user, exp_name="cdi", instrument=cdi_instrument, num_words=num_words
+            user=user, exp_name="cdi", instrument=instrument, num_words=num_words
         )
         listitem = experiment.listitem_set.create(list_name="L1")
         if not with_list:
@@ -221,6 +249,7 @@ def cdi_subject_factory(db, user, cdi_instrument):
             answer_model.objects.create(
                 question=question, subject_data=subject, body=body
             )
+        package = cdi_package.load(instrument)
         for item, response in answers:
             exp_models.CdiResult.objects.create(
                 subject=subject,

@@ -16,7 +16,7 @@ An Instrument is a single package file (`.cdi.zip`) built from Wordbank data by 
    Rscript build_cdi_instrument.R "English (American)" WS production
    ```
 
-   The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. The largest instruments take about 10 minutes.
+   The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. The largest instruments take about 10 minutes. Words that every child (or no child) knows, and months with too few children to fit, are left out; the script lists them. Children whose month is left out are scored with the nearest month that has norms.
 3. **Upload the package** on the Add Instrument page. You can also choose the longest test length to calibrate (default 50 items).
 4. **Wait for "ready".** e-Babylab checks the package, then calibrates the instrument in the background, which takes a few minutes. Its status shows _calibrating_, then _ready_ (or _failed_, with the reason). Only ready instruments can be chosen for an experiment.
 

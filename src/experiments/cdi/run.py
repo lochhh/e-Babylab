@@ -103,9 +103,10 @@ def _calibration_line(instrument, length, sex, age):
 def estimate_cdi(run_uuid, _recheck=False):
     """Score a participant's CDI answers and store the estimate, mode and flags.
 
-    Ages outside the instrument's norms use the nearest age (flag
-    ``age_out_of_range``). Without a calibration for the current method revision, the
-    estimate stays empty (flag ``pending_calibration``) until calibration finishes.
+    Ages without norms (outside the instrument's ages, or in a gap) use the nearest
+    age that has them (flag ``nearest_age``). Without a calibration for the current
+    method revision, the estimate stays empty (flag ``pending_calibration``) until
+    calibration finishes.
 
     Args:
         run_uuid: The participant's SubjectData id.
@@ -123,9 +124,11 @@ def estimate_cdi(run_uuid, _recheck=False):
     sex = _participant_sex(subject_data, experiment)
     age = _participant_age(subject_data)
     flags = []
-    norm_age = min(max(age, package.ages[0]), package.ages[-1])
+    # ages outside the norms, or in a month left out for too few children, use the
+    # nearest age that has norms (the younger one on a tie)
+    norm_age = min(package.ages, key=lambda a: (abs(a - age), a))
     if norm_age != age:
-        flags.append("age_out_of_range")
+        flags.append("nearest_age")
 
     # the latest answer to each word counts
     latest = (
