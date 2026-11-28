@@ -103,7 +103,7 @@ export_wordbank <- function(language, form, measure) {
   list(
     admin = admin %>% select(data_id, age, sex, total),
     responses = dat %>% select(data_id, item_id, value),
-    items = items %>% select(item_id, item_definition)
+    items = items %>% select(item_id, item_definition, category)
   )
 }
 
@@ -122,6 +122,17 @@ admin <- raw$admin %>%
   arrange(data_id)
 resp <- raw$responses %>% filter(data_id %in% admin$data_id)
 items <- raw$items %>% arrange(item_id)
+max_total <- nrow(items) # full-CDI scores count every word item on the form
+
+# Some words appear twice on a form (in different categories): label those with their category.
+if ("category" %in% names(items)) {
+  items <- items %>%
+    group_by(item_definition) %>%
+    mutate(item_definition = if (n() > 1) paste0(item_definition, " (", category, ")") else item_definition) %>%
+    ungroup()
+}
+repeated <- unique(items$item_definition[duplicated(items$item_definition)])
+if (length(repeated)) log_step("these words appear more than once: ", paste(repeated, collapse = ", "))
 log_step(LANGUAGE, " ", FORM, " ", MEASURE, ": ", nrow(admin), " children, ", nrow(items), " words")
 
 # --- 2. Split -----------------------------------------------------------------------------------
@@ -233,7 +244,8 @@ write_csv(children, file.path(staging, "children.csv"))
 write_csv(norms %>% select(fit, word_id, sex, age, response, mean, sd), file.path(staging, "norms.csv"))
 write_csv(irt %>% select(fit, word_id, a, b), file.path(staging, "irt.csv"))
 meta <- list(
-  language = LANGUAGE, form = FORM, measure = MEASURE, n_words = n_words, ages = as.list(ages),
+  language = LANGUAGE, form = FORM, measure = MEASURE, n_words = n_words, max_total = max_total,
+  ages = as.list(ages),
   wordbank_retrieved = RETRIEVED, n_children = nrow(children), script_version = SCRIPT_VERSION,
   data_hash = paste(as.character(openssl::sha256(file(file.path(staging, "children.csv")))), collapse = ""),
   split_seed = SPLIT_SEED

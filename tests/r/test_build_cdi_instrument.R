@@ -36,8 +36,8 @@ stopifnot("exactly the five package files" = setequal(
 path <- function(name) file.path(unz, name)
 
 meta <- fromJSON(path("instrument.json"))
-keys <- c("language", "form", "measure", "n_words", "ages", "wordbank_retrieved", "n_children",
-          "script_version", "data_hash", "split_seed")
+keys <- c("language", "form", "measure", "n_words", "max_total", "ages", "wordbank_retrieved",
+          "n_children", "script_version", "data_hash", "split_seed")
 stopifnot("instrument.json has every key" = all(keys %in% names(meta)))
 stopifnot(meta$language == "Test", meta$form == "WS", meta$measure == "production")
 stopifnot(meta$wordbank_retrieved == "2026-11-27", meta$script_version == "1")
@@ -49,6 +49,10 @@ norms <- read_csv(path("norms.csv"), show_col_types = FALSE)
 children <- read_csv(path("children.csv"), show_col_types = FALSE, col_types = cols(answers = "c"))
 
 stopifnot("the no-variance word is dropped" = meta$n_words == 9, nrow(words) == 9, !(10 %in% words$word_id))
+stopifnot("max_total counts every word item on the form" = meta$max_total == 10)
+stopifnot("duplicate words are labelled with their category" =
+            identical(words$word[match(c(2, 3), words$word_id)], c("w2 (sounds)", "w2 (animals)")),
+          words$word[words$word_id == 1] == "w1")
 stopifnot("no IRT or norms for dropped words" =
             !(10 %in% irt$word_id), !(10 %in% norms$word_id))
 stopifnot("IRT for every word and fit" =
