@@ -3,6 +3,7 @@
 import datetime
 import logging
 import uuid
+from typing import ClassVar
 
 from django import forms
 from django.contrib.admin.widgets import FilteredSelectMultiple
@@ -11,10 +12,15 @@ from django.core.exceptions import ValidationError
 from django.db.models import Max
 from django.forms import models
 from django.forms.widgets import DateInput
+from django.urls import reverse
+from django.utils.html import format_html
 
+from .cdi import package as cdi_package
+from .cdi.calibration import MIN_LENGTH
 from .models import (
     ANSWER_TYPE_MODEL,
     Experiment,
+    Instrument,
     Question,
     SubjectData,
 )
@@ -257,3 +263,82 @@ class ImportForm(forms.Form):
     """Provides the form for ZIP file upload when an experiment is to be imported."""
 
     import_file = forms.FileField(label="ZIP File")
+
+
+class InstrumentUploadForm(forms.ModelForm):
+    """Upload a CDI instrument package (.cdi.zip) built by the R script."""
+
+    package_file = forms.FileField(
+        label="Package (.cdi.zip)",
+        help_text="The file written by build_cdi_instrument.R.",
+    )
+
+    class Meta:
+        """Only the longest test length is chosen; the rest comes from the package."""
+
+        model = Instrument
+        fields = ["max_length"]
+        help_texts: ClassVar = {
+            "max_length": "Longest test to calibrate, in items (default 50)."
+        }
+
+    def __init__(self, *args, **kwargs):
+        """Default the longest calibrated test to 50 items."""
+        super().__init__(*args, **kwargs)
+        self.fields["max_length"].initial = cdi_package.DEFAULT_MAX_LENGTH
+        self.fields["max_length"].min_value = MIN_LENGTH
+        self.package_bytes = b""
+
+    def clean(self):
+        """Validate the package and reject a build that is already registered."""
+        cleaned = super().clean()
+        upload = cleaned.get("package_file")
+        if upload:
+            self.package_bytes = upload.read()
+            try:
+                package = cdi_package.read_package(self.package_bytes)
+            except cdi_package.PackageError as exc:
+                self.add_error("package_file", exc.problems)
+                return cleaned
+            existing = cdi_package.find_registered(package)
+            if existing:
+                url = reverse(
+                    "admin:experiments_instrument_change", args=(existing.pk,)
+                )
+                self.add_error(
+                    "package_file",
+                    format_html(
+                        'This package is already registered as <a href="{}">{}</a>.',
+                        url,
+                        existing,
+                    ),
+                )
+        return cleaned
+
+
+class InstrumentChangeForm(forms.ModelForm):
+    """Extend an instrument's calibration to longer tests."""
+
+    class Meta:
+        """Everything else about an instrument is fixed by its package."""
+
+        model = Instrument
+        fields = ["max_length"]
+        help_texts: ClassVar = {
+            "max_length": "Raise to calibrate longer tests. It can't be lowered."
+        }
+
+    def clean_max_length(self):
+        """Allow only growth, up to the number of words."""
+        value = self.cleaned_data["max_length"]
+        current = self.instance.max_length or 0
+        if value is None or value < current:
+            raise ValidationError(
+                f"The longest calibrated test can't be lowered below {current}."
+            )
+        if value > self.instance.n_words:
+            raise ValidationError(
+                f"An instrument with {self.instance.n_words} words can be calibrated"
+                f" for at most {self.instance.n_words} items."
+            )
+        return value

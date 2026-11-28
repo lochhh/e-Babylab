@@ -2156,3 +2156,204 @@ def test_subject_data_admin_shows_cdi_scoring(subject_data_admin):
 
     assert fields.index("cdi_mode") == fields.index("cdi_estimate") + 1
     assert fields.index("cdi_flags") == fields.index("cdi_mode") + 1
+
+
+class TestInstrumentPackageAdmin:
+    """Uploading packages, the instrument page and the Recalibrate action."""
+
+    @staticmethod
+    def _upload(client, data, max_length=5):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return client.post(
+            reverse("admin:experiments_instrument_add"),
+            {
+                "package_file": SimpleUploadedFile("upload.cdi.zip", data),
+                "max_length": max_length,
+            },
+        )
+
+    def test_upload_registers_and_calibrates(self, admin_client, package_variant):
+        """Uploading a new build registers it and calibrates it (inline in tests)."""
+        response = self._upload(admin_client, package_variant("admin-upload"))
+
+        assert response.status_code == 302
+        instrument = Instrument.objects.get(script_version="admin-upload")
+        assert instrument.status == Instrument.READY
+        assert instrument.max_length == 5
+        assert instrument.instrumentcalibration_set.count() == 1 * 2 * 3
+
+    def test_upload_of_a_registered_build_links_to_it(
+        self, admin_client, cdi_instrument, fixture_package_bytes
+    ):
+        """A registered build isn't added again; the error links to it."""
+        before = Instrument.objects.count()
+
+        response = self._upload(admin_client, fixture_package_bytes)
+
+        assert response.status_code == 200
+        change_url = reverse(
+            "admin:experiments_instrument_change", args=(cdi_instrument.pk,)
+        )
+        assert change_url in response.content.decode()
+        assert Instrument.objects.count() == before
+
+    def test_upload_of_an_invalid_package_lists_the_problem(self, admin_client):
+        """A file that isn't a package is rejected with the reason."""
+        response = self._upload(admin_client, b"not a zip")
+
+        assert response.status_code == 200
+        assert "not a valid .cdi.zip package" in response.content.decode()
+
+    def test_adding_needs_the_add_permission(self, client, user):
+        """Instruments are public, so only users allowed to add them can upload."""
+        from django.contrib.auth.models import Permission
+
+        user.is_staff = True
+        user.save()
+        user.user_permissions.add(Permission.objects.get(codename="change_instrument"))
+        client.force_login(user)
+
+        response = client.get(reverse("admin:experiments_instrument_add"))
+
+        assert response.status_code == 403
+
+    def test_instrument_page_shows_quality_and_status(
+        self, admin_client, cdi_instrument
+    ):
+        """The instrument page shows its status and held-out quality by age."""
+        response = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+        )
+
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert "ready" in content
+        assert "Age-only RMSE" in content
+        assert "10 items" in content
+
+    @pytest.mark.parametrize(
+        ("max_length", "message"),
+        [(6, "can't be lowered"), (800, "at most 731")],
+        ids=["lower", "above-n-words"],
+    )
+    def test_max_length_limits(self, admin_client, cdi_instrument, max_length, message):
+        """The longest calibrated test can only grow, up to the number of words."""
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,)),
+            {"max_length": max_length},
+        )
+
+        assert response.status_code == 200
+        assert message in response.content.decode()
+
+    def test_raising_max_length_recalibrates(self, admin_client, package_variant):
+        """A longer max length re-runs the calibration up to that length."""
+        self._upload(admin_client, package_variant("extend"))
+        instrument = Instrument.objects.get(script_version="extend")
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,)),
+            {"max_length": 6},
+        )
+
+        assert response.status_code == 302
+        instrument.refresh_from_db()
+        assert instrument.max_length == 6
+        assert instrument.status == Instrument.READY
+        assert set(
+            instrument.instrumentcalibration_set.values_list("length", flat=True)
+        ) == {5, 6}
+
+    @pytest.mark.parametrize(
+        ("status", "revision", "queued"),
+        [
+            ("ready", None, True),
+            ("failed", 1, True),
+            ("ready", 0, True),
+            ("ready", 1, False),
+            ("calibrating", 0, False),
+        ],
+        ids=["never", "failed", "older-revision", "nothing-changed", "running"],
+    )
+    def test_recalibrate_action(
+        self,
+        admin_client,
+        instrument_row_factory,
+        monkeypatch,
+        status,
+        revision,
+        queued,
+    ):
+        """Recalibrate only queues instruments where something has changed."""
+        from types import SimpleNamespace
+
+        from experiments.cdi import calibration
+
+        instrument = instrument_row_factory(status=status, method_revision=revision)
+        enqueued = []
+        monkeypatch.setattr(
+            calibration,
+            "calibrate_instrument",
+            SimpleNamespace(enqueue=enqueued.append),
+        )
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_changelist"),
+            {"action": "recalibrate", "_selected_action": [instrument.pk]},
+            follow=True,
+        )
+
+        assert enqueued == ([instrument.pk] if queued else [])
+        text = "queued" if queued else "nothing changed"
+        assert text in response.content.decode()
+
+    def test_instrument_page_before_calibration_and_with_flagged_cells(
+        self, admin_client, instrument_row_factory
+    ):
+        """Without quality rows the page says so, and flagged cells are listed."""
+        from experiments.models import InstrumentCalibration
+
+        instrument = instrument_row_factory()
+        InstrumentCalibration.objects.create(
+            instrument=instrument,
+            length=7,
+            sex="Male",
+            age=22,
+            alpha=1,
+            beta=1,
+            n=2,
+            flags="fallback,small_cell",
+        )
+
+        response = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,))
+        )
+
+        content = response.content.decode()
+        assert "Not calibrated yet." in content
+        assert "7 items, Male, 22 months: 2 children (fallback, small_cell)" in content
+
+    def test_saving_an_unchanged_max_length_does_not_recalibrate(
+        self, admin_client, instrument_row_factory, monkeypatch
+    ):
+        """Saving without raising max_length queues nothing."""
+        from types import SimpleNamespace
+
+        from experiments.cdi import calibration
+
+        instrument = instrument_row_factory(max_length=10)
+        enqueued = []
+        monkeypatch.setattr(
+            calibration,
+            "calibrate_instrument",
+            SimpleNamespace(enqueue=enqueued.append),
+        )
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,)),
+            {"max_length": 10},
+        )
+
+        assert response.status_code == 302
+        assert enqueued == []
