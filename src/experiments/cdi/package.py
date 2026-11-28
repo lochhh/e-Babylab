@@ -10,7 +10,7 @@ import io
 import json
 import zipfile
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -31,8 +31,10 @@ META_KEYS = (
     "data_hash",
     "split_seed",
 )
-FITS = ("all", "train")
-SEXES = ("Female", "Male")
+Fit = Literal["all", "train"]
+Sex = Literal["Female", "Male"]
+FITS: tuple[Fit, ...] = ("all", "train")
+SEXES: tuple[Sex, ...] = ("Female", "Male")
 MIN_WORDS = 5
 
 
@@ -92,8 +94,8 @@ class Package:
     words: tuple[str, ...]
     ages: tuple[int, ...]
     cohort: Cohort
-    norm_arrays: dict[tuple[str, str, int], tuple[np.ndarray, np.ndarray]]
-    irt_arrays: dict[str, tuple[np.ndarray, np.ndarray]]
+    norm_arrays: dict[tuple[Fit, Sex, int], tuple[np.ndarray, np.ndarray]]
+    irt_arrays: dict[Fit, tuple[np.ndarray, np.ndarray]]
 
     @property
     def n_words(self) -> int:
@@ -125,7 +127,7 @@ class Package:
             str(m["script_version"]),
         )
 
-    def norms(self, fit: str, sex: str, age: int) -> Norms:
+    def norms(self, fit: Fit, sex: Sex, age: int) -> Norms:
         """Return the norms for one fit, sex and age.
 
         Args:
@@ -142,7 +144,7 @@ class Package:
         no_mean, no_sd = self.norm_arrays[(fit, sex, 0)]
         return Norms(yes_mean[i], yes_sd[i], no_mean[i], no_sd[i])
 
-    def irt(self, fit: str) -> tuple[np.ndarray, np.ndarray]:
+    def irt(self, fit: Fit) -> tuple[np.ndarray, np.ndarray]:
         """Return the 2PL discrimination and difficulty parameters, in word order.
 
         Args:
@@ -251,7 +253,7 @@ def _norm_arrays(
     word_ids: list[int],
     ages: list[int],
     problems: list[str],
-) -> dict[tuple[str, str, int], tuple[np.ndarray, np.ndarray]]:
+) -> dict[tuple[Fit, Sex, int], tuple[np.ndarray, np.ndarray]]:
     keys = ["fit", "sex", "response", "age", "word_id"]
     norms = norms.drop_duplicates(keys).set_index(keys)
     full = pd.MultiIndex.from_product([FITS, SEXES, [0, 1], ages, word_ids], names=keys)
@@ -285,7 +287,7 @@ def _norm_arrays(
 
 def _irt_arrays(
     irt: pd.DataFrame, word_ids: list[int], problems: list[str]
-) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+) -> dict[Fit, tuple[np.ndarray, np.ndarray]]:
     arrays = {}
     for fit in FITS:
         part = irt[irt["fit"] == fit].drop_duplicates("word_id").set_index("word_id")

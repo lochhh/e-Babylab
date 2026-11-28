@@ -23,6 +23,7 @@ from ..models import (
 from ..views import proceed_to_experiment
 from . import cat
 from . import package as cdi_package
+from .package import Sex
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +58,7 @@ def _item_bank(instrument):
     return package, cat.make_item_bank(*package.irt("all"))
 
 
-def _participant_sex(subject_data, experiment):
+def _participant_sex(subject_data, experiment) -> Sex:
     """Map the participant's sex answer to the package's Female/Male.
 
     The sex question's first choice means female and the second male.
