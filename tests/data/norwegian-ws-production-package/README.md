@@ -60,3 +60,77 @@ cut `children.csv`.
        dst.writestr("irt.csv", irt)
    print(meta["n_words"], meta["n_children"])
    ```
+
+## Golden cases
+
+`golden_cases.json` records, for 12 fixture children, the items `experiments.cdi.cat` asks in a 50-item test
+(answered with each child's Wordbank answers) and the mode after 10, 25 and 50 items, together with the
+`METHOD_REVISION` it was made with. Per age there is one late talker (near the 10th percentile), one child near the
+90th percentile and two in between, alternating sexes. `tests/test_unit/test_cdi_cat.py` checks them. When a change
+deliberately moves them, regenerate the file and increment `METHOD_REVISION` in the same change. Regenerate with this
+script, run from `src/` with the project's Python environment
+(`python make_golden.py norwegian-ws-production-fixture.cdi.zip golden_cases.json`):
+
+```python
+"""Write golden_cases.json: 12 fixture children run through cdi.cat (50 items)."""
+
+import json, sys
+
+import numpy as np
+
+from experiments.cdi import cat
+from experiments.cdi.package import read_package
+
+fixture, out = sys.argv[1], sys.argv[2]
+package = read_package(open(fixture, "rb").read())
+cohort = package.cohort
+bank = cat.make_item_bank(*package.irt("all"))
+picks = []
+for k, age in enumerate(package.ages):
+    at_age = cohort.age == age
+    low, high = np.percentile(cohort.total[at_age], [10, 90])
+    # Alternate which sex gets the late talker and which the high-vocabulary child.
+    plan = [("Female", "low"), ("Female", "mid"), ("Male", "high"), ("Male", "mid")]
+    if k % 2:
+        plan = [("Male", "low"), ("Male", "mid"), ("Female", "high"), ("Female", "mid")]
+    for sex, kind in plan:
+        rows = np.flatnonzero(at_age & (cohort.sex == sex))
+        totals = cohort.total[rows]
+        if kind == "low":
+            candidates = rows[totals < low]
+        elif kind == "high":
+            candidates = rows[totals > high]
+        else:
+            candidates = rows[(totals >= low) & (totals <= high)]
+        target = {"low": low, "high": high, "mid": np.median(totals)}[kind]
+        candidates = [c for c in candidates if c not in picks]
+        picks.append(
+            min(
+                candidates,
+                key=lambda c: (abs(cohort.total[c] - target), cohort.data_id[c]),
+            )
+        )
+cases = []
+for i in picks:
+    items, responses = cat.simulate_test(bank, cohort.answers[i], 50)
+    modes = cat.modes_after_each_item(
+        package.norms("all", str(cohort.sex[i]), int(cohort.age[i])),
+        items,
+        responses,
+        package.max_total,
+    )
+    cases.append(
+        {
+            "data_id": int(cohort.data_id[i]),
+            "age": int(cohort.age[i]),
+            "sex": str(cohort.sex[i]),
+            "total": int(cohort.total[i]),
+            "items": items,
+            "modes": {str(n): int(modes[n - 1]) for n in (10, 25, 50)},
+        }
+    )
+json.dump(
+    {"method_revision": cat.METHOD_REVISION, "cases": cases}, open(out, "w"), indent=1
+)
+print([(c["age"], c["sex"], c["total"], c["modes"]) for c in cases])
+```
