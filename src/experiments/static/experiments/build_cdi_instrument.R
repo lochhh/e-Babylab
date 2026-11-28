@@ -141,8 +141,29 @@ set.seed(SPLIT_SEED)
 train_ids <- admin %>% group_by(age, sex) %>% slice_sample(prop = 0.8) %>% pull(data_id)
 admin <- admin %>% mutate(split = ifelse(data_id %in% train_ids, "train", "test"))
 
-# Words that everyone (or no one) knows can't be fitted by the 2PL model, so they are left out.
 d_all <- resp %>% inner_join(admin %>% select(data_id, age, sex, total, split), by = "data_id")
+
+# Ages too thin to fit are left out: an age needs, for each sex and answer (yes/no), at least one
+# word with more than ITEM_THRESHOLD children, in both the full data and the training split.
+# Children whose age is left out are scored with the nearest age that has norms.
+fittable_ages <- function(d) {
+  d %>%
+    filter(total != 0) %>%
+    count(sex, value, age, item_id) %>%
+    filter(n > ITEM_THRESHOLD) %>%
+    distinct(sex, value, age) %>%
+    count(age) %>%
+    filter(n == 4) %>%
+    pull(age)
+}
+kept_ages <- intersect(fittable_ages(d_all), fittable_ages(d_all %>% filter(split == "train")))
+thin <- setdiff(sort(unique(admin$age)), kept_ages)
+if (length(thin)) log_step("leaving out ages with too few children: ", paste(thin, collapse = ", "))
+admin <- admin %>% filter(age %in% kept_ages)
+d_all <- d_all %>% filter(age %in% kept_ages)
+if (!nrow(admin)) stop("No age has enough children to fit norms.", call. = FALSE)
+
+# Words that everyone (or no one) knows can't be fitted by the 2PL model, so they are left out.
 varies <- function(d) d %>% group_by(item_id) %>% summarise(v = n_distinct(value) > 1, .groups = "drop") %>%
   filter(v) %>% pull(item_id)
 keep <- intersect(varies(d_all), varies(d_all %>% filter(split == "train")))
