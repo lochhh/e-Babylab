@@ -41,6 +41,25 @@ services:
       options:
         max-size: "5m"
     restart: always
+  worker:
+    # Runs background tasks (CDI calibration); reloads on code changes in DEBUG.
+    image: ipl:latest
+    volumes:
+      - ./src:/usr/src/app
+      - ./media:/usr/src/app/media
+    depends_on:
+      - db
+      - web
+    command: "sh -c './wait-for-it.sh db:5432 -- python manage.py db_worker'"
+    env_file: ./.env
+    environment:
+      - DJANGO_ENV=dev
+      - DJANGO_SETTINGS_MODULE=config.settings
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+    restart: always
   pgadmin:
     image: dpage/pgadmin4
     env_file: ./.env
