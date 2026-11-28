@@ -685,3 +685,108 @@ class TestImportForm:
         form = exp_forms.ImportForm(data={})
         assert not form.is_valid()
         assert "import_file" in form.errors
+
+
+@pytest.mark.django_db
+class TestExperimentFormInstrument:
+    """The instrument dropdown and the test length it allows."""
+
+    @staticmethod
+    def _choices(form):
+        return {
+            value.value: label
+            for value, label in form.fields["instrument"].choices
+            if value
+        }
+
+    def test_lists_ready_instruments_and_the_current_one(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Only ready instruments are offered, plus the one the experiment uses."""
+        from experiments.models import Instrument
+
+        ready = instrument_row_factory()
+        failed = instrument_row_factory(status=Instrument.FAILED, language="Danish")
+        calibrating = instrument_row_factory(
+            status=Instrument.CALIBRATING, language="Swedish"
+        )
+        experiment = experiment_factory()
+        experiment.instrument = calibrating
+        experiment.save()
+
+        new_choices = self._choices(exp_forms.ExperimentForm())
+        current_choices = self._choices(exp_forms.ExperimentForm(instance=experiment))
+
+        assert ready.pk in new_choices
+        assert failed.pk not in new_choices
+        assert calibrating.pk not in new_choices
+        assert {ready.pk, calibrating.pk} <= set(current_choices)
+        assert failed.pk not in current_choices
+
+    @pytest.mark.parametrize(
+        ("warned_length", "num_words", "marked"),
+        [(25, 25, True), (10, 25, False), (10, 10, True)],
+        ids=["warned-at-default", "warned-elsewhere", "warned-at-own-length"],
+    )
+    def test_marks_instruments_with_warnings_at_the_test_length(
+        self,
+        instrument_row_factory,
+        experiment_factory,
+        warned_length,
+        num_words,
+        marked,
+    ):
+        """Instruments with a warning at the experiment's test length get a ⚠️."""
+        from experiments.models import InstrumentQuality
+
+        instrument = instrument_row_factory(max_length=50)
+        InstrumentQuality.objects.create(
+            instrument=instrument,
+            length=warned_length,
+            age=22,
+            n=10,
+            r=0.5,
+            rmse=90,
+            age_only_rmse=100,
+            warning=True,
+        )
+        experiment = experiment_factory()
+        experiment.num_words = num_words
+        experiment.save()
+
+        label = self._choices(exp_forms.ExperimentForm(instance=experiment))[
+            instrument.pk
+        ]
+
+        assert label.startswith("⚠️ ") is marked
+        assert label.endswith(str(instrument))
+
+    @pytest.mark.parametrize(
+        ("num_words", "valid"),
+        [(4, False), (5, True), (10, True), (11, False)],
+        ids=["below-5", "5", "max-length", "above-max-length"],
+    )
+    def test_test_length_must_be_calibrated(
+        self, instrument_row_factory, num_words, valid
+    ):
+        """The test length must be within the instrument's calibrated 5..max_length."""
+        instrument = instrument_row_factory(max_length=10)
+        data = {
+            "exp_name": "Test",
+            "sharing_option": "OWN",
+            "list_selection_strategy": "LPF",
+            "recording_option": "NON",
+            "general_onset": "0",
+            "num_words": str(num_words),
+            "instrument": instrument.pk,
+            "include_pause_page": True,
+            "show_gaze_estimations": False,
+            "typical_dev": True,
+        }
+
+        form = exp_forms.ExperimentForm(data=data)
+        form.is_valid()
+
+        assert ("num_words" not in form.errors) is valid
+        if not valid:
+            assert "calibrated for 5-10 items" in str(form.errors["num_words"])

@@ -98,10 +98,13 @@ CDI_HELP_TEXT = " ".join(
         ' (configured in the "Demographic information" section). <br />',
         '- Use the "age" type to define the allowed age range (in months).'
         " This will appear on the participant form as a Date field with an"
-        " automatic check that ensures the participant falls within the"
-        " age range of the instrument. <br />",
+        " automatic check that ensures the participant falls within that"
+        " range. Ages outside the instrument's norms are scored with the"
+        " nearest age and flagged. <br />",
         '- Use the "sex" type for the sex field. The first option must'
         ' represent "female" and the second option must represent "male". <br />',
+        "- ⚠️ marks instruments with quality warnings at this test length."
+        " See the instrument page for details. <br />",
     ]
 )
 
