@@ -1,6 +1,23 @@
 """Experiments app metadata and configuration."""
 
 from django.apps import AppConfig
+from django.db.models.signals import post_migrate
+
+
+def requeue_outdated_calibrations(sender, **kwargs):
+    """Queue recalibration of instruments calibrated with an older method revision.
+
+    Runs after ``migrate``, which every deploy runs, so a scoring change reaches every
+    stored instrument. Instruments already calibrating are left alone.
+    """
+    from .cdi import calibration, cat
+    from .models import Instrument
+
+    outdated = Instrument.objects.filter(
+        method_revision__lt=cat.METHOD_REVISION
+    ).exclude(status=Instrument.CALIBRATING)
+    for pk in outdated.values_list("pk", flat=True):
+        calibration.calibrate_instrument.enqueue(pk)
 
 
 class ExperimentsConfig(AppConfig):
@@ -9,7 +26,9 @@ class ExperimentsConfig(AppConfig):
     name = "experiments"
 
     def ready(self):
-        """Patch filer's file_icon_url to strip erroneous escapejs from the icon URL.
+        """Connect the recalibration hook and patch filer's file_icon_url.
+
+        Filer's file_icon_url gets an erroneous escapejs stripped from the icon URL.
 
         Django's escapejs converts '-' to r'-'; browsers then treat the backslash
         as a path separator, producing 'file/u002Dunknown.svg' (404) instead of
@@ -30,3 +49,4 @@ class ExperimentsConfig(AppConfig):
             return file._file_icon_url_safe_cache
 
         _filer_tags.register.simple_tag(file_icon_url)
+        post_migrate.connect(requeue_outdated_calibrations, sender=self)
