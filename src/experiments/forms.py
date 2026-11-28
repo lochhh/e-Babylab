@@ -9,7 +9,7 @@ from django import forms
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.forms import models
 from django.forms.widgets import DateInput
 from django.urls import reverse
@@ -21,6 +21,8 @@ from .models import (
     ANSWER_TYPE_MODEL,
     Experiment,
     Instrument,
+    InstrumentCalibration,
+    InstrumentQuality,
     Question,
     SubjectData,
 )
@@ -226,6 +228,50 @@ class ExperimentForm(forms.ModelForm):
         required=False,
         widget=FilteredSelectMultiple("groups", is_stacked=False),
     )
+
+    def __init__(self, *args, **kwargs):
+        """Offer ready instruments, marking those with warnings at this test length.
+
+        The experiment's current instrument stays listed even while it recalibrates.
+        """
+        super().__init__(*args, **kwargs)
+        field = self.fields["instrument"]
+        ready = Q(status=Instrument.READY)
+        if self.instance.instrument_id:
+            ready |= Q(pk=self.instance.instrument_id)
+        field.queryset = Instrument.objects.filter(ready)
+        length = self.instance.num_words
+        warned = set(
+            InstrumentQuality.objects.filter(length=length, warning=True).values_list(
+                "instrument", flat=True
+            )
+        ) | set(
+            InstrumentCalibration.objects.filter(length=length)
+            .exclude(flags="")
+            .values_list("instrument", flat=True)
+        )
+        field.label_from_instance = lambda obj: (
+            f"⚠️ {obj}" if obj.pk in warned else str(obj)
+        )
+
+    def clean(self):
+        """Check the test length is one the instrument is calibrated for."""
+        cleaned = super().clean()
+        instrument = cleaned.get("instrument")
+        num_words = cleaned.get("num_words")
+        if (
+            instrument
+            and instrument.max_length
+            and num_words is not None
+            and not MIN_LENGTH <= num_words <= instrument.max_length
+        ):
+            self.add_error(
+                "num_words",
+                f"This instrument is calibrated for {MIN_LENGTH}-"
+                f"{instrument.max_length} items. Increase its longest calibrated"
+                " test on the instrument page to use more.",
+            )
+        return cleaned
 
     def clean_sharing_groups(self):
         """Validate sharing_groups is consistent with sharing_option."""
