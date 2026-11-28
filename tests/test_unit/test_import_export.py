@@ -782,9 +782,12 @@ class TestImportInstrumentPackage:
         assert self._imported("Reuse").instrument == cdi_instrument
 
     def test_missing_instrument_is_registered(
-        self, experiment_factory, package_variant
+        self, experiment_factory, package_variant, cdi_instrument
     ):
-        """An instrument not on this server is registered from the bundled package."""
+        """A build not on this server is registered from the bundled package.
+
+        Other builds of the same instrument on the server are pointed out.
+        """
         from experiments.cdi import package as cdi_package
 
         source = cdi_package.register(package_variant("import"), "src.cdi.zip", 5)
@@ -795,7 +798,11 @@ class TestImportInstrumentPackage:
         warnings = import_from_zip(self._request("u2", True), zip_bytes)
 
         instrument = self._imported("Fresh").instrument
-        assert warnings == []
+        assert warnings == [
+            f"Another build of this CDI is already on this server: {cdi_instrument}"
+            " (script version 1). This experiment uses the build it was exported"
+            f" with: {instrument} (script version import)."
+        ]
         assert instrument.script_version == "import"
         assert instrument.max_length == 5
         assert instrument.status == Instrument.READY
