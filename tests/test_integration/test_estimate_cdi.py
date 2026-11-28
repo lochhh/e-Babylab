@@ -91,8 +91,8 @@ def test_age_outside_the_norms_uses_the_nearest_age(
 
     oldest.refresh_from_db()
     too_old.refresh_from_db()
-    assert too_old.cdi_flags.split(",")[0] == "age_out_of_range"
-    assert "age_out_of_range" not in oldest.cdi_flags
+    assert too_old.cdi_flags.split(",")[0] == "nearest_age"
+    assert "nearest_age" not in oldest.cdi_flags
     assert too_old.cdi_estimate == pytest.approx(oldest.cdi_estimate)
 
 
@@ -261,3 +261,21 @@ def test_rescoring_continues_after_an_unexpected_error(
 
     fine.refresh_from_db()
     assert fine.cdi_estimate is not None
+
+
+@pytest.mark.django_db
+def test_age_in_a_gap_uses_the_nearest_age(cdi_subject_factory, gapped_package_bytes):
+    """A child whose month has no norms gets the nearest one (younger on a tie)."""
+    instrument = cdi_package.register(gapped_package_bytes, "gap.cdi.zip", 5)
+    answers = [(k, True) for k in range(5)]
+    in_gap = cdi_subject_factory(answers, age=23, num_words=5, instrument=instrument)
+    younger = cdi_subject_factory(answers, age=22, num_words=5, instrument=instrument)
+
+    estimate_cdi(in_gap.pk)
+    estimate_cdi(younger.pk)
+
+    in_gap.refresh_from_db()
+    younger.refresh_from_db()
+    assert in_gap.cdi_flags.split(",")[0] == "nearest_age"
+    assert "nearest_age" not in younger.cdi_flags
+    assert in_gap.cdi_estimate == pytest.approx(younger.cdi_estimate)

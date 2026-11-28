@@ -131,7 +131,7 @@ def test_decode_puts_first_word_in_the_highest_bit():
         (("norms.csv", None), "norms.csv"),
         (_drop_line("irt.csv"), "IRT"),
         (_drop_line("norms.csv"), "norms"),
-        (_edit_meta(ages=[22, 23, 25]), "contiguous"),
+        (_edit_meta(ages=[24, 23, 22]), "sorted"),
         (_edit_line("children.csv", lambda line: line.rstrip("\n") + "0\n"), "answers"),
         (("children.csv", lambda text: text.replace(",test,", ",train,")), "split"),
         (_edit_meta(data_hash="0" * 64), "data_hash"),
@@ -176,7 +176,7 @@ def test_decode_puts_first_word_in_the_highest_bit():
         "missing-member",
         "word-without-irt",
         "missing-norm-cell",
-        "non-contiguous-ages",
+        "unsorted-ages",
         "answers-wrong-length",
         "empty-test-split",
         "data-hash-mismatch",
@@ -223,11 +223,20 @@ def test_read_package_rejects_non_zip():
 
 def test_package_error_lists_every_problem(fixture_package_bytes):
     """Validation reports all problems at once, not just the first."""
-    data = _rewrite(fixture_package_bytes, *_edit_meta(data_hash="0" * 64, ages=[1, 3]))
+    data = _rewrite(fixture_package_bytes, *_edit_meta(data_hash="0" * 64, ages=[3, 1]))
 
     with pytest.raises(PackageError) as excinfo:
         read_package(data)
 
     assert len(excinfo.value.problems) >= 2
     assert "data_hash" in str(excinfo.value)
-    assert "contiguous" in str(excinfo.value)
+    assert "sorted" in str(excinfo.value)
+
+
+def test_read_package_accepts_a_gap_in_ages(gapped_package_bytes):
+    """Ages can skip a month that had too few children to fit."""
+    package = read_package(gapped_package_bytes)
+
+    assert package.ages == (22, 24)
+    assert set(package.cohort.age) == {22, 24}
+    assert package.norms("all", "Male", 24).yes_mean.shape == (package.n_words,)

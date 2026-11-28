@@ -959,7 +959,7 @@ def test_subject_worksheet_reports_the_cdi_scoring(
 
     subject = cdi_subject_factory(answers=[(0, True), (1, False)])
     subject.cdi_estimate, subject.cdi_mode = 120.5, 118
-    subject.cdi_flags = "age_out_of_range"
+    subject.cdi_flags = "nearest_age"
     subject.save()
     CdiResult.objects.create(
         subject=subject, given_label="mamma", word_id=11, response=True
@@ -974,7 +974,7 @@ def test_subject_worksheet_reports_the_cdi_scoring(
 
     assert data["CDI instrument"] == str(subject.experiment.instrument)
     assert (data["CDI estimate"], data["CDI mode"]) == (120.5, 118)
-    assert data["CDI flags"] == "age_out_of_range"
+    assert data["CDI flags"] == "nearest_age"
     assert data["mamma [11]"] is True
     assert data["mamma [12]"] is False
     assert data["old"] is True
