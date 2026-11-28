@@ -317,7 +317,7 @@ The interactive Reactflow admin editor (PR 2b) uses a **scoped Vite build** in `
 | PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`, session accumulators) | Large | Not started |
 | PR 5 | Stage 5: Gaze-triggered stimulus selection (`selectstimulus` endpoint, stimulus pairs) | Large | Not started |
 | PR 6 | Stage 6: Native text stimuli | Small — new field type, frontend rendering | Not started |
-| Maint. | Vitest 3 → 5; e2e waits for unit tests; SHA-pinned actions | Small | Not started |
+| Maint. | Vitest 3 → 5; e2e waits for unit tests; SHA-pinned actions | Small | Vitest 5 merged (#71); e2e gating and SHA pins in `plan-maintenance` |
 | PR 7+ | Stage 7: Project-wide type hints + Google-style docstrings (one PR per module) | Medium overall — no behaviour change | Not started |
 | Docs | Refresh the Trial admin screenshot (`docs/source/user_guide/experiment-setup.md`, TODO comment) | Small | In `v2.0.0rc1`; retake if PR 5 or 6 changes the trial form |
 
