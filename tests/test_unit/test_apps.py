@@ -136,3 +136,40 @@ def test_post_migrate_requeues_outdated_and_stopped_calibrations(
     _send_post_migrate()
 
     assert sorted(queued) == sorted([outdated.pk, failed_old.pk, stopped.pk])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("situation", ["rolling-back", "behind-latest"])
+def test_post_migrate_does_nothing_unless_migrated_to_the_latest(
+    monkeypatch, instrument_row_factory, situation
+):
+    """Rolling back, or stopping short of the latest migration, queues nothing.
+
+    The current Instrument model may not match the tables then.
+    """
+    from types import SimpleNamespace
+
+    from django.db.migrations.executor import MigrationExecutor
+
+    from experiments.cdi import calibration, cat
+
+    instrument_row_factory(method_revision=cat.METHOD_REVISION - 1)
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+    plan = []
+    if situation == "rolling-back":
+        from django.db.migrations import Migration
+
+        plan = [
+            (Migration("0024_remove_legacy_instrument_fields", "experiments"), True)
+        ]
+    else:
+        monkeypatch.setattr(
+            MigrationExecutor, "migration_plan", lambda self, targets: [object()]
+        )
+
+    _send_post_migrate(plan)
+
+    assert queued == []
