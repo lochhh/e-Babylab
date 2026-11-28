@@ -18,8 +18,8 @@ from django.template import RequestContext, Template
 from django.urls import reverse
 from scipy.stats import norm
 
-from .forms import VocabularyChecklistForm
-from .models import (
+from ..forms import VocabularyChecklistForm
+from ..models import (
     AnswerRadio,
     AnswerText,
     CdiResult,
@@ -28,7 +28,7 @@ from .models import (
     Question,
     SubjectData,
 )
-from .views import proceed_to_experiment
+from ..views import proceed_to_experiment
 
 logger = logging.getLogger(__name__)
 

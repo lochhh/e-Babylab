@@ -11,7 +11,7 @@ import pytest
 from django.http import HttpResponse, HttpResponseRedirect
 from django.test import RequestFactory
 
-cdi = importlib.import_module("experiments.cdi")
+cdi = importlib.import_module("experiments.cdi.run")
 
 # Must be valid hex-and-hyphen UUID to match URL pattern [0-9A-Fa-f-]+
 RUN_UUID = "12345678-abcd-ef12-3456-789abcdef012"
