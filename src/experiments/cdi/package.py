@@ -161,10 +161,45 @@ def _read_csv(zf: zipfile.ZipFile, name: str, **kwargs: Any) -> pd.DataFrame:
     return pd.read_csv(io.BytesIO(zf.read(name)), keep_default_na=False, **kwargs)
 
 
+_META_INTS = ("n_words", "max_total", "n_children", "split_seed")
+_META_TEXTS = (
+    "language",
+    "form",
+    "measure",
+    "wordbank_retrieved",
+    "script_version",
+    "data_hash",
+)
+
+
+def _check_meta_types(meta: dict[str, Any]) -> None:
+    bad = [
+        f"{key} must be a whole number"
+        for key in _META_INTS
+        if not isinstance(meta[key], int) or isinstance(meta[key], bool)
+    ]
+    bad += [
+        f"{key} must be text" for key in _META_TEXTS if not isinstance(meta[key], str)
+    ]
+    ages = meta["ages"]
+    if not isinstance(ages, list) or not all(
+        isinstance(a, int) and not isinstance(a, bool) for a in ages
+    ):
+        bad.append("ages must be a list of whole months")
+    if not bad:
+        try:
+            datetime.date.fromisoformat(meta["wordbank_retrieved"])
+        except ValueError:
+            bad.append("wordbank_retrieved must be a date (YYYY-MM-DD)")
+    if bad:
+        raise PackageError([f"instrument.json: {problem}." for problem in bad])
+
+
 def _check_meta(meta: dict[str, Any], problems: list[str]) -> None:
     missing = [k for k in META_KEYS if k not in meta]
     if missing:
         raise PackageError([f"instrument.json is missing {', '.join(missing)}."])
+    _check_meta_types(meta)
     if meta["form"] not in ("WS", "WG"):
         problems.append(f"Form must be WS or WG, not {meta['form']!r}.")
     if meta["measure"] not in ("production", "comprehension"):
@@ -306,13 +341,39 @@ def read_package(data: bytes) -> Package:
         except json.JSONDecodeError as exc:
             raise PackageError(["instrument.json isn't valid JSON."]) from exc
         _check_meta(meta, problems)
-        words = _read_csv(zf, "words.csv", dtype={"word": str})
-        children_bytes = zf.read("children.csv")
-        children = _read_csv(zf, "children.csv", dtype={"answers": str})
-        norms = _read_csv(zf, "norms.csv")
-        irt = _read_csv(zf, "irt.csv")
+        try:
+            words = _read_csv(zf, "words.csv", dtype={"word": str})
+            children_bytes = zf.read("children.csv")
+            children = _read_csv(zf, "children.csv", dtype={"answers": str})
+            norms = _read_csv(zf, "norms.csv")
+            irt = _read_csv(zf, "irt.csv")
+        except (ValueError, pd.errors.ParserError) as exc:
+            raise PackageError([f"A CSV in the package can't be read: {exc}"]) from exc
+    try:
+        return _parse(meta, words, children_bytes, children, norms, irt, problems)
+    except PackageError:
+        raise
+    except KeyError as exc:
+        raise PackageError(
+            [f"A CSV in the package is missing the column {exc}."]
+        ) from exc
+    except (ValueError, TypeError) as exc:
+        raise PackageError([f"The package can't be read: {exc}"]) from exc
 
-    word_ids = words["word_id"].astype(int).tolist()
+
+def _parse(
+    meta: dict[str, Any],
+    words: pd.DataFrame,
+    children_bytes: bytes,
+    children: pd.DataFrame,
+    norms: pd.DataFrame,
+    irt: pd.DataFrame,
+    problems: list[str],
+) -> Package:
+    raw_ids = pd.to_numeric(words["word_id"], errors="coerce")
+    if raw_ids.isna().any() or (raw_ids % 1 != 0).any():
+        raise PackageError(["words.csv: every word_id must be a whole number."])
+    word_ids = raw_ids.astype(int).tolist()
     if len(word_ids) != meta["n_words"]:
         problems.append(
             f"words.csv has {len(word_ids)} words but instrument.json"
