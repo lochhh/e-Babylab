@@ -827,7 +827,6 @@ class ExperimentAdmin(
                 "classes": ("grp-collapse grp-closed",),
                 "fields": (
                     "instrument",
-                    "assess_type",
                     "num_words",
                     "typical_dev",
                 ),

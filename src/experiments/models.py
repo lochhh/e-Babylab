@@ -439,16 +439,6 @@ class Experiment(models.Model):
     instrument = models.ForeignKey(
         Instrument, on_delete=models.PROTECT, null=True, blank=True
     )
-    COMP = "COMP"
-    PROD = "PROD"
-
-    ASSESSMENT_TYPES = (
-        (COMP, "Comprehension"),
-        (PROD, "Production"),
-    )
-    assess_type = models.CharField(
-        "assessment type", max_length=4, choices=ASSESSMENT_TYPES, default=COMP
-    )
     num_words = models.IntegerField("vocabulary checklist length", default=25)
     typical_dev = models.BooleanField(
         "for typically-developing children",

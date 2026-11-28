@@ -2357,3 +2357,12 @@ class TestInstrumentPackageAdmin:
 
         assert response.status_code == 302
         assert enqueued == []
+
+
+def test_cdi_fieldset_takes_the_measure_from_the_instrument(experiment_admin):
+    """There is no separate assessment type: the instrument fixes the measure."""
+    cdi = dict(experiment_admin.fieldsets)["CDI administration"]
+
+    assert cdi["fields"] == ("instrument", "num_words", "typical_dev")
+    assert "⚠️ marks instruments" in cdi["description"]
+    assert not hasattr(Experiment, "assess_type")
