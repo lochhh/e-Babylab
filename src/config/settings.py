@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "easy_thumbnails",
     "filer",
     "django_tasks_db",
+    "background_tasks",
 ]
 
 # Background tasks (CDI calibration) are queued in the database

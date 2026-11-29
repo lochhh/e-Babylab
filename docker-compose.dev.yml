@@ -35,7 +35,7 @@ services:
       - DJANGO_ENV=dev
       - DJANGO_SETTINGS_MODULE=config.settings
       - COVERAGE_RCFILE=/etc/pyproject.toml
-      - PYTEST_ADDOPTS=--cov=experiments --cov=config --cov-report=term-missing
+      - PYTEST_ADDOPTS=--cov=experiments --cov=config --cov=background_tasks --cov-report=term-missing
     logging:
       driver: "json-file"
       options:
