@@ -19,9 +19,9 @@ Participant data view
 
 The **CDI estimate** is the participant's estimated full-CDI score (number of words). The **CDI mode** is the raw score the adaptive test produced before calibration, kept so that estimates can be recomputed. **CDI flags** lists anything to bear in mind:
 
-- `nearest_age`: the instrument has no norms for the participant's age (it is outside the instrument's ages, or in a month left out for too few Wordbank children), so the nearest age with norms was used.
-- `small_cell`: the calibration for this test length, age and sex was fitted on fewer than 20 Wordbank children.
-- `fallback`: too few Wordbank children of this age and sex to fit a calibration, so the nearest age's was used.
+- `nearest_age`: the instrument has no norms for the participant's age (it is outside the instrument's ages, or in a month the R script left out for too few Wordbank children), so the nearest age with norms was used, however far, both for scoring and calibration.
+- `fallback`: the instrument has norms for the participant's age, but too few Wordbank children of this age and sex (fewer than 3, or all with the same test score) to fit a calibration at this test length, so the nearest age's calibration (or else the other sex's) was used.
+- `small_cell`: the calibration for this test length, age and sex was fitted on this age and sex's own Wordbank children, but fewer than 20 of them.
 - `pending_calibration`: the instrument was still calibrating, so the estimate is empty for now; it is filled in when calibration finishes.
 
 In the participant report, each CDI answer's column is named `word [item id]` (e.g. `mamma [12]`), using the Wordbank item id, so items that share a word stay apart.
