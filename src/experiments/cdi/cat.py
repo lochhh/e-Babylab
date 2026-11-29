@@ -103,6 +103,30 @@ def next_item(
     return item, float(theta)
 
 
+def reselect(
+    bank: ItemBank, administered: Sequence[int], responses: Sequence[int]
+) -> tuple[int, float]:
+    """Choose the next item again after an answer was changed.
+
+    The ability estimate is recomputed from ``START_THETA`` along the items asked,
+    so the choice is the one a test given these answers would have made.
+
+    Args:
+        bank: The item bank.
+        administered: Items asked so far, in order.
+        responses: The (corrected) 0/1 answer to each of them.
+
+    Returns:
+        The next item and the updated ability estimate.
+
+    """
+    theta = START_THETA
+    item = first_item(bank)
+    for k in range(1, len(administered) + 1):
+        item, theta = next_item(bank, administered[:k], responses[:k], theta)
+    return item, theta
+
+
 def simulate_test(
     bank: ItemBank, answers: np.ndarray, n_items: int
 ) -> tuple[list[int], list[int]]:

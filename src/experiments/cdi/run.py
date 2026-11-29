@@ -185,54 +185,102 @@ def cdi_run(request, run_uuid):
     request.session[_SK_EST_THETA] = cat.START_THETA
     request.session[_SK_WORDS] = [package.words[first]]
     request.session[_SK_RESPONSES] = []
-    form = VocabularyChecklistForm(word=package.words[first])
+    return _render_item(request, experiment, subject_data, package, first)
+
+
+def _render_item(request, experiment, subject_data, package, item, data=None):
+    """Render the page for one item; its form carries the item's word id."""
+    form = VocabularyChecklistForm(
+        data, word=package.words[item], word_id=package.word_ids[item]
+    )
     return _render_cdi_page(request, experiment, subject_data, form)
+
+
+def _answered_position(request, package):
+    """Position in the test of the item the submitted page was for.
+
+    A page reached with the browser's Back button is for an earlier item. Pages
+    without a word id (rendered before word ids were added) count as the current one.
+    """
+    administered = request.session.get(_SK_ADMINISTERED_ITEMS)
+    current = request.session.get(_SK_IRT_RUN)
+    try:
+        word_id = int(request.POST[VocabularyChecklistForm.WORD_ID_FIELD])
+    except (KeyError, ValueError):
+        return current
+    shown = [package.word_ids[item] for item in administered[: current + 1]]
+    return shown.index(word_id) if word_id in shown else current
+
+
+def _finish(request, run_uuid, experiment):
+    """Score the CDI and move on to the experiment or the end page."""
+    try:
+        estimate_cdi(run_uuid)
+    except MissingDemographicsError as exc:
+        logger.error("Can't score the CDI: %s", exc)
+        return HttpResponseRedirect(
+            reverse("experiments:experimentError", args=(run_uuid,))
+        )
+    if ListItem.objects.filter(experiment=experiment):
+        return proceed_to_experiment(experiment, run_uuid)
+    return HttpResponseRedirect(reverse("experiments:experimentEnd", args=(run_uuid,)))
 
 
 def cdi_submit(request, run_uuid):
-    """Store the submitted item response as a CdiResult."""
-    subject_data, experiment = _resolve_context(run_uuid)
-    irt_run = request.session.get(_SK_IRT_RUN)
-    words = request.session.get(_SK_WORDS)
-    current_word = words[irt_run]
-    form = VocabularyChecklistForm(request.POST, word=current_word)
+    """Store the submitted item response as a CdiResult.
 
-    if form.is_valid():
-        package = cdi_package.load(experiment.instrument)
-        item = request.session.get(_SK_ADMINISTERED_ITEMS)[irt_run]
-        response = bool(form.cleaned_data[f"word_{current_word}"])
-        CdiResult.objects.create(
-            subject=subject_data,
-            given_label=current_word,
-            word_id=package.word_ids[item],
-            response=response,
-        )
-        responses = request.session.get(_SK_RESPONSES)
+    A page resubmitted after going back corrects that earlier word: its answer is
+    replaced, and the word the participant had reached is chosen again from the
+    corrected answers.
+    """
+    subject_data, experiment = _resolve_context(run_uuid)
+    package = cdi_package.load(experiment.instrument)
+    administered = request.session.get(_SK_ADMINISTERED_ITEMS)
+    current = request.session.get(_SK_IRT_RUN)
+    position = _answered_position(request, package)
+    item = administered[position]
+    word = package.words[item]
+    form = VocabularyChecklistForm(
+        request.POST, word=word, word_id=package.word_ids[item]
+    )
+    if not form.is_valid():
+        return _render_cdi_page(request, experiment, subject_data, form)
+
+    response = bool(form.cleaned_data[f"word_{word}"])
+    # a corrected answer replaces the word's earlier one
+    CdiResult.objects.update_or_create(
+        subject=subject_data,
+        word_id=package.word_ids[item],
+        defaults={"given_label": word, "response": response},
+    )
+    responses = request.session.get(_SK_RESPONSES)
+    if position < len(responses):
+        responses[position] = int(response)
+    else:
         responses.append(int(response))
-        request.session[_SK_RESPONSES] = responses
-        request.session.modified = True
-        count_unique = (
-            CdiResult.objects.filter(subject=run_uuid)
-            .order_by("word_id")
-            .distinct("word_id")
-            .count()
-        )
-        if count_unique < experiment.num_words:
-            request.session[_SK_IRT_RUN] = irt_run + 1
-            return cdi_generate_next_item(request, run_uuid)
-        try:
-            estimate_cdi(run_uuid)
-        except MissingDemographicsError as exc:
-            logger.error("Can't score the CDI: %s", exc)
-            return HttpResponseRedirect(
-                reverse("experiments:experimentError", args=(run_uuid,))
-            )
-        if ListItem.objects.filter(experiment=experiment):
-            return proceed_to_experiment(experiment, run_uuid)
-        return HttpResponseRedirect(
-            reverse("experiments:experimentEnd", args=(run_uuid,))
-        )
-    return _render_cdi_page(request, experiment, subject_data, form)
+    request.session[_SK_RESPONSES] = responses
+    request.session.modified = True
+    count_unique = (
+        CdiResult.objects.filter(subject=run_uuid)
+        .order_by("word_id")
+        .distinct("word_id")
+        .count()
+    )
+    if count_unique >= experiment.num_words:
+        return _finish(request, run_uuid, experiment)
+    if position < current:
+        # a correction: choose the word they had reached again from the new answers
+        bank = cat.make_item_bank(*package.irt("all"))
+        pending, theta = cat.reselect(bank, administered[:current], responses)
+        administered[current] = pending
+        words = request.session.get(_SK_WORDS)
+        words[current] = package.words[pending]
+        request.session[_SK_ADMINISTERED_ITEMS] = administered
+        request.session[_SK_WORDS] = words
+        request.session[_SK_EST_THETA] = theta
+        return _render_item(request, experiment, subject_data, package, pending)
+    request.session[_SK_IRT_RUN] = current + 1
+    return cdi_generate_next_item(request, run_uuid)
 
 
 def cdi_generate_next_item(request, run_uuid):
@@ -252,5 +300,4 @@ def cdi_generate_next_item(request, run_uuid):
     request.session[_SK_ADMINISTERED_ITEMS] = administered
     request.session[_SK_EST_THETA] = theta
     request.session[_SK_WORDS] = words
-    form = VocabularyChecklistForm(word=package.words[item])
-    return _render_cdi_page(request, experiment, subject_data, form)
+    return _render_item(request, experiment, subject_data, package, item)

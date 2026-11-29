@@ -91,6 +91,17 @@ def test_simulate_test_answers_from_the_child(package, bank):
     assert responses == [int(answers[i]) for i in items]
 
 
+@pytest.mark.parametrize("asked", [1, 2, 6])
+def test_reselect_picks_what_the_test_would_have(package, bank, asked):
+    """Re-choosing after the answers so far matches a test given those answers."""
+    answers = package.cohort.answers[5]
+    items, responses = cat.simulate_test(bank, answers, asked + 1)
+
+    item, _ = cat.reselect(bank, items[:asked], responses[:asked])
+
+    assert item == items[asked]
+
+
 @pytest.mark.parametrize("k", [5, 7])
 def test_shorter_test_is_a_prefix_of_a_longer_one(package, bank, k):
     """A k-item test asks the first k items of a longer test."""
