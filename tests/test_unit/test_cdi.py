@@ -119,3 +119,81 @@ def test_missing_sex_answer_shows_the_error_page(client, cdi_subject_factory, ca
     assert response.status_code == 302
     assert response.url == reverse("experiments:experimentError", args=(subject.pk,))
     assert "no answer to the sex question" in caplog.text
+
+
+def _answer_page(client, subject, position, response):
+    """Submit the page shown for the word at ``position``, as a browser would."""
+    package = cdi_package.load(subject.experiment.instrument)
+    item = client.session["administered_items"][position]
+    data = {"cdi_word_id": package.word_ids[item]}
+    if response:
+        data[f"word_{package.words[item]}"] = "on"
+    return client.post(
+        reverse("experiments:vocabChecklistSubmit", args=(subject.pk,)), data
+    )
+
+
+def _latest(subject, word):
+    return CdiResult.objects.filter(subject=subject, given_label=word).last()
+
+
+@pytest.mark.django_db
+def test_each_page_names_its_word(client, cdi_subject_factory, cdi_instrument):
+    """The page carries the word id, so the server knows which word was answered."""
+    subject = cdi_subject_factory()
+    package, bank = _bank(cdi_instrument)
+
+    content = _start(client, subject).content.decode()
+
+    word_id = package.word_ids[cat.first_item(bank)]
+    assert f'name="cdi_word_id" value="{word_id}"' in content
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("corrected", [True, False], ids=["checked", "unchecked"])
+def test_going_back_corrects_the_earlier_word(
+    client, cdi_subject_factory, cdi_instrument, corrected
+):
+    """Resubmitting an earlier page (browser Back) changes that word's answer.
+
+    The answer is changed in place rather than stored twice, and the word after it
+    is chosen again from the corrected answer, as if it had been given first time.
+    """
+    subject = cdi_subject_factory(num_words=6)
+    package, bank = _bank(cdi_instrument)
+    _start(client, subject)
+    _answer_page(client, subject, 0, not corrected)
+    first = client.session["words"][0]
+    first_item = client.session["administered_items"][0]
+
+    response = _answer_page(client, subject, 0, corrected)
+
+    expected, _ = cat.next_item(bank, [first_item], [int(corrected)], cat.START_THETA)
+    assert response.status_code == 200
+    assert client.session["administered_items"] == [first_item, expected]
+    assert client.session["words"] == [first, package.words[expected]]
+    assert f"word_{package.words[expected]}" in response.content.decode()
+    rows = CdiResult.objects.filter(subject=subject)
+    assert [(r.given_label, r.response) for r in rows] == [(first, corrected)]
+    assert client.session["responses"] == [int(corrected)]
+    assert client.session["irt_run"] == 1
+
+
+@pytest.mark.django_db
+def test_correcting_after_the_end_rescores(client, cdi_subject_factory):
+    """Going back after the last word and changing an answer re-scores the CDI."""
+    subject = cdi_subject_factory(num_words=5)
+    _start(client, subject)
+    for k in range(5):
+        _answer_page(client, subject, k, False)
+    first = client.session["words"][0]
+    subject.refresh_from_db()
+    mode_before = subject.cdi_mode
+
+    response = _answer_page(client, subject, 0, True)
+
+    assert response.status_code == 302
+    assert response.url == reverse("experiments:experimentEnd", args=(subject.pk,))
+    assert _latest(subject, first).response is True
+    subject.refresh_from_db()
+    assert subject.cdi_mode != mode_before

@@ -328,12 +328,37 @@ class ExperimentForm(forms.ModelForm):
         return groups
 
 
+class _WordCheckbox(forms.CheckboxInput):
+    """A checkbox that also submits which word it is for.
+
+    The hidden input is part of the widget, so templates that render each field
+    (including experiments' saved copies) send it without changes.
+    """
+
+    def __init__(self, word_id, attrs=None):
+        super().__init__(attrs)
+        self.word_id = word_id
+
+    def render(self, name, value, attrs=None, renderer=None):
+        """Render the checkbox and a hidden input with the word id."""
+        checkbox = super().render(name, value, attrs, renderer)
+        return format_html(
+            '{}<input type="hidden" name="{}" value="{}">',
+            checkbox,
+            VocabularyChecklistForm.WORD_ID_FIELD,
+            self.word_id,
+        )
+
+
 class VocabularyChecklistForm(forms.Form):
     """Generates the vocabulary checklist form."""
 
+    WORD_ID_FIELD = "cdi_word_id"
+
     def __init__(self, *args, **kwargs):
-        """Build a single checkbox field for the given CDI word."""
+        """Build a single checkbox field for the given CDI word (and its word id)."""
         word = kwargs.pop("word", None)
+        word_id = kwargs.pop("word_id", None)
         super().__init__(*args, **kwargs)
 
         if word:
@@ -341,7 +366,7 @@ class VocabularyChecklistForm(forms.Form):
             self.fields[field_name] = forms.BooleanField(
                 label=word,
                 required=False,
-                widget=forms.CheckboxInput(attrs={"class": "list-unstyled"}),
+                widget=_WordCheckbox(word_id, attrs={"class": "list-unstyled"}),
             )
 
 
