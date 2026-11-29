@@ -883,6 +883,15 @@ class ExperimentAdmin(
             Script("experiments/js/admin/recording-option-confirm.js", type="module"),
         )
 
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        """Link to the instrument, but manage instruments on their own page."""
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "instrument":
+            field.widget.can_add_related = False
+            field.widget.can_change_related = False
+            field.widget.can_delete_related = False
+        return field
+
     @staticmethod
     def _experiment_trials(experiment):
         """Return the trials of an experiment as a queryset."""

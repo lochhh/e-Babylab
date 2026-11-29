@@ -2375,3 +2375,20 @@ def test_cdi_fieldset_takes_the_measure_from_the_instrument(experiment_admin):
     assert "⚠️ marks instruments" in cdi["description"]
     assert not hasattr(Experiment, "assess_type")
 
+
+def test_experiment_page_cannot_add_change_or_delete_instruments(rf, admin_user):
+    """Instruments are managed on their own page, not from an experiment."""
+    from django.contrib import admin as django_admin
+
+    model_admin = django_admin.site._registry[Experiment]
+    request = rf.get("/")
+    request.user = admin_user
+
+    widget = model_admin.formfield_for_dbfield(
+        Experiment._meta.get_field("instrument"), request
+    ).widget
+
+    assert not widget.can_add_related
+    assert not widget.can_change_related
+    assert not widget.can_delete_related
+    assert widget.can_view_related
