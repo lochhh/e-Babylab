@@ -7,6 +7,7 @@ from django.db import models, transaction
 from django.db.models import Q
 from django.forms import BaseInlineFormSet, ModelForm, Script, Textarea
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
 from .cdi import calibration
@@ -628,11 +629,18 @@ class ConsentQuestionInline(admin.StackedInline):
 class InstrumentAdmin(admin.ModelAdmin):
     """Admin for CDI instruments: upload a package, see its quality, recalibrate."""
 
-    list_display = ("__str__", "status", "max_length", "method_revision")
+    list_display = (
+        "__str__",
+        "status",
+        "calibration_progress",
+        "max_length",
+        "method_revision",
+    )
     actions = ("recalibrate",)
     QUALITY_LENGTHS = (10, 25, 50)
     DETAILS = (
         "status",
+        "calibration_progress",
         "error",
         "language",
         "form",
@@ -772,24 +780,60 @@ class InstrumentAdmin(admin.ModelAdmin):
             ),
         )
 
+    @admin.display(description="Progress")
+    def calibration_progress(self, obj):
+        """While calibrating: waiting for a worker, progress, or a stopped worker."""
+        if obj.status != Instrument.CALIBRATING:
+            return ""
+
+        def at(moment):
+            return f"{timezone.localtime(moment):%Y-%m-%d %H:%M}"
+
+        beat = obj.calibration_heartbeat
+        if beat is None:
+            queued = obj.calibration_queued
+            since = f" at {at(queued)}" if queued else ""
+            return f"Queued{since}, waiting for a worker."
+        if obj.worker_stopped():
+            return (
+                f"⚠️ The worker stopped responding at {at(beat)}. Check that the"
+                " worker is running, then use Recalibrate."
+            )
+        if not obj.calibration_total:
+            return f"Starting (updated {at(beat)})."
+        return (
+            f"{obj.calibration_done:,} of {obj.calibration_total:,} children"
+            f" simulated (updated {at(beat)})."
+        )
+
     @admin.action(description="Recalibrate selected instruments")
     def recalibrate(self, request, queryset):
         """Queue calibration where something has changed; skip the rest.
 
-        An instrument shown as calibrating is restarted, in case its worker stopped.
+        A calibration whose worker stopped, or that is still waiting for a worker, is
+        restarted; one a worker is running is left alone.
         """
-        queued, skipped = [], []
+        queued, running, skipped = [], [], []
         for instrument in queryset:
-            if (
-                instrument.needs_calibration()
-                or instrument.status == Instrument.CALIBRATING
-            ):
+            waiting = (
+                instrument.status == Instrument.CALIBRATING
+                and instrument.calibration_heartbeat is None
+            )
+            if instrument.needs_calibration() or waiting:
                 calibration.queue_calibration(instrument)
                 queued.append(str(instrument))
+            elif instrument.status == Instrument.CALIBRATING:
+                running.append(str(instrument))
             else:
                 skipped.append(str(instrument))
         if queued:
             self.message_user(request, f"Recalibration queued: {', '.join(queued)}.")
+        if running:
+            self.message_user(
+                request,
+                f"Still calibrating, left running: {', '.join(running)}.",
+                messages.WARNING,
+            )
         if skipped:
             self.message_user(
                 request,

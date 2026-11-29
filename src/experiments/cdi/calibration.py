@@ -7,7 +7,8 @@ length, age and sex.
 
 import dataclasses
 import logging
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import cast
 
@@ -27,6 +28,7 @@ MIN_CELL = 3  # fewer children (or no spread in the mode): borrow the nearest fi
 SMALL_CELL = 20  # fewer children: flag the cell
 R_WARN = 0.9
 RMSE_WARN_RATIO = 0.8
+HEARTBEAT_INTERVAL = 10  # seconds between progress writes while calibrating
 
 
 @dataclass(frozen=True)
@@ -211,7 +213,11 @@ def assess_quality(
 
 
 def simulate_modes(
-    package: Package, fit: Fit, rows: np.ndarray, max_length: int
+    package: Package,
+    fit: Fit,
+    rows: np.ndarray,
+    max_length: int,
+    on_child: Callable[[], None] | None = None,
 ) -> np.ndarray:
     """Run the adaptive test on packaged children and record the mode after each item.
 
@@ -220,6 +226,7 @@ def simulate_modes(
         fit: ``"all"`` or ``"train"``: which IRT parameters and norms to use.
         rows: Indices of the children to simulate.
         max_length: Number of items to administer.
+        on_child: Called after each child is simulated.
 
     Returns:
         Modes, shape ``(len(rows), max_length)``.
@@ -240,11 +247,15 @@ def simulate_modes(
         modes[k] = cat.modes_after_each_item(
             norms[cell], items, responses, package.max_total
         )
+        if on_child:
+            on_child()
     return modes
 
 
 def run_calibration(
-    package: Package, max_length: int
+    package: Package,
+    max_length: int,
+    progress: Callable[[int, int], None] | None = None,
 ) -> tuple[list[CalibrationFit], list[QualityRow]]:
     """Calibrate an instrument and check the calibration on held-out children.
 
@@ -255,6 +266,9 @@ def run_calibration(
     Args:
         package: The instrument package.
         max_length: Longest test length to calibrate.
+        progress: Called with (children simulated, children to simulate) after each
+            child. Every child is simulated twice: in the training fit or the
+            held-out check, then in the final fit.
 
     Returns:
         The final calibration (all children) and the quality rows (held-out children).
@@ -263,9 +277,17 @@ def run_calibration(
     cohort = package.cohort
     train = np.flatnonzero(cohort.split == "train")
     test = np.flatnonzero(cohort.split == "test")
+    total = 2 * len(cohort.total)
+    done = 0
+
+    def on_child():
+        nonlocal done
+        done += 1
+        if progress:
+            progress(done, total)
 
     def fit(rows, which):
-        modes = simulate_modes(package, which, rows, max_length)
+        modes = simulate_modes(package, which, rows, max_length, on_child)
         return modes, fit_calibration(
             modes,
             cohort.total[rows],
@@ -295,7 +317,7 @@ def run_calibration(
         for age in package.ages
         for sex in SEXES
     }
-    test_modes = simulate_modes(package, "train", test, max_length)
+    test_modes = simulate_modes(package, "train", test, max_length, on_child)
     quality = assess_quality(
         train_fit,
         test_modes,
@@ -323,9 +345,15 @@ def queue_calibration(instrument) -> None:
 
     """
     instrument.status = instrument.CALIBRATING
-    instrument.calibration_started = timezone.now()
+    instrument.calibration_queued = timezone.now()
+    instrument.calibration_heartbeat = None
+    instrument.calibration_done = instrument.calibration_total = None
     type(instrument).objects.filter(pk=instrument.pk).update(
-        status=instrument.status, calibration_started=instrument.calibration_started
+        status=instrument.status,
+        calibration_queued=instrument.calibration_queued,
+        calibration_heartbeat=None,
+        calibration_done=None,
+        calibration_total=None,
     )
     calibrate_instrument.enqueue(instrument.pk)
 
@@ -336,6 +364,8 @@ def calibrate_instrument(instrument_id: int) -> None:
 
     Sets the status to ``ready`` (tagged with ``cat.METHOD_REVISION``) or ``failed``
     with the error, then re-scores participants left with ``pending_calibration``.
+    While it runs, it records a heartbeat and how many children it has simulated,
+    so a stopped worker can be told apart from a slow one.
 
     Args:
         instrument_id: Primary key of the instrument.
@@ -352,8 +382,26 @@ def calibrate_instrument(instrument_id: int) -> None:
 
     rows = Instrument.objects.filter(pk=instrument_id)
     rows.update(
-        status=Instrument.CALIBRATING, error="", calibration_started=timezone.now()
+        status=Instrument.CALIBRATING,
+        error="",
+        calibration_heartbeat=timezone.now(),
+        calibration_done=0,
+        calibration_total=None,
     )
+    last_beat = time.monotonic()
+
+    def heartbeat(done, total):
+        """Record progress, at most every HEARTBEAT_INTERVAL seconds and at the end."""
+        nonlocal last_beat
+        if done < total and time.monotonic() - last_beat < HEARTBEAT_INTERVAL:
+            return
+        last_beat = time.monotonic()
+        rows.update(
+            calibration_heartbeat=timezone.now(),
+            calibration_done=done,
+            calibration_total=total,
+        )
+
     instrument = rows.get()
     # A current calibration still serves the lengths it covers if extending fails.
     calibrated_length = (
@@ -364,7 +412,7 @@ def calibrate_instrument(instrument_id: int) -> None:
     )
     try:
         fits, quality = run_calibration(
-            cdi_package.load(instrument), instrument.max_length
+            cdi_package.load(instrument), instrument.max_length, heartbeat
         )
     except Exception as exc:
         logger.exception("Calibrating instrument %s failed", instrument_id)

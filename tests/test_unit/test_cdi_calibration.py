@@ -189,3 +189,16 @@ def test_run_calibration_on_the_fixture(package):
     assert all(f.n == 40 for f in fits)  # the final fit uses all children
     assert {q.length for q in quality} == {5, 6}
     assert sum(q.n for q in quality if q.age is None) == 2 * 48  # held-out children
+
+
+def test_run_calibration_reports_progress(package):
+    """Progress counts simulated children up to train + test + all of them."""
+    calls = []
+
+    calibration.run_calibration(
+        package, max_length=5, progress=lambda done, total: calls.append((done, total))
+    )
+
+    total = 2 * len(package.cohort.total)
+    assert [done for done, _ in calls] == list(range(1, total + 1))
+    assert {t for _, t in calls} == {total}

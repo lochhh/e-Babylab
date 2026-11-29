@@ -107,7 +107,7 @@ def test_post_migrate_requeues_outdated_and_stopped_calibrations(
     from experiments.cdi import calibration, cat
     from experiments.models import Instrument
 
-    hours_ago = timezone.now() - datetime.timedelta(hours=3)
+    minutes_ago = timezone.now() - datetime.timedelta(minutes=10)
     outdated = instrument_row_factory(method_revision=cat.METHOD_REVISION - 1)
     failed_old = instrument_row_factory(
         status=Instrument.FAILED, method_revision=cat.METHOD_REVISION - 1
@@ -115,14 +115,17 @@ def test_post_migrate_requeues_outdated_and_stopped_calibrations(
     stopped = instrument_row_factory(
         status=Instrument.CALIBRATING,
         method_revision=None,
-        calibration_started=hours_ago,
+        calibration_heartbeat=minutes_ago,
     )
     instrument_row_factory()  # current
     instrument_row_factory(
         status=Instrument.CALIBRATING,
         method_revision=None,
-        calibration_started=timezone.now(),
+        calibration_heartbeat=timezone.now(),
     )  # running
+    instrument_row_factory(
+        status=Instrument.CALIBRATING, method_revision=None
+    )  # queued, waiting for a worker
     instrument_row_factory(status=Instrument.FAILED, method_revision=None)
     instrument_row_factory(
         status=Instrument.FAILED, method_revision=cat.METHOD_REVISION
