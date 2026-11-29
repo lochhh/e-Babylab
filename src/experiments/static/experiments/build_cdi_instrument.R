@@ -1,7 +1,8 @@
 # Build a CDI instrument package (.cdi.zip) for e-Babylab from Wordbank data.
 #
-# 1. Get a Redivis API token with data read scopes (data.metadata and data) from
-#    https://redivis.com/workspace/settings/tokens and set it as the environment variable
+# 1. Sign up for a free Redivis account (https://redivis.com) and get an API token (required by
+#    wordbankr, https://langcog.github.io/wordbankr/) with data read scopes (data.metadata and
+#    data) from https://redivis.com/workspace/settings/tokens. Set it as the environment variable
 #    REDIVIS_API_TOKEN (for example in ~/.Renviron: REDIVIS_API_TOKEN=...).
 # 2. Set LANGUAGE, FORM and MEASURE below (or pass them as arguments), then run:
 #      Rscript build_cdi_instrument.R "English (American)" WS production
@@ -9,7 +10,8 @@
 #    MEASURE is production, or comprehension for WG.
 # 3. Upload the .cdi.zip it writes on e-Babylab's Instrument admin page.
 #
-# The script installs the R packages it needs. The largest instruments take about 10 minutes.
+# The script installs the R packages it needs. Small instruments take a few minutes; the largest
+# can take 15 minutes or more, depending on the computer.
 #
 # Optional environment variables:
 #   OUT_DIR             where to write the package (default: the current directory)
@@ -279,3 +281,8 @@ zipfile <- file.path(normalizePath(OUT_DIR), sprintf("%s-%s-%s-%s.cdi.zip", slug
                                                      MEASURE, RETRIEVED))
 zip::zip(zipfile, c("instrument.json", "words.csv", "children.csv", "norms.csv", "irt.csv"), root = staging)
 log_step("wrote ", zipfile)
+if (file.exists("/.dockerenv")) {
+  # The path above is inside the container, so point Docker users at their own folder instead.
+  log_step("(that path is inside the Docker container: the file is in the folder you mounted at ",
+           normalizePath(OUT_DIR), ")")
+}

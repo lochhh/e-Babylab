@@ -2205,6 +2205,15 @@ class TestInstrumentPackageAdmin:
         assert response.status_code == 200
         assert "not a valid .cdi.zip package" in response.content.decode()
 
+    def test_add_page_explains_why_a_redivis_token_is_needed(self, admin_client):
+        """The add page links wordbankr, which reads Wordbank from Redivis."""
+        content = admin_client.get(
+            reverse("admin:experiments_instrument_add")
+        ).content.decode()
+
+        assert 'href="https://langcog.github.io/wordbankr/"' in content
+        assert "REDIVIS_API_TOKEN" in content
+
     def test_adding_needs_the_add_permission(self, client, user):
         """Instruments are public, so only users allowed to add them can upload."""
         from django.contrib.auth.models import Permission
