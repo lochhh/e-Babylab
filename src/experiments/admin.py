@@ -638,6 +638,7 @@ class InstrumentAdmin(admin.ModelAdmin):
         "n_children",
         "max_length",
         "method_revision",
+        "created_on",
     )
     actions = ("recalibrate",)
     QUALITY_LENGTHS = (10, 25, 50)
@@ -645,6 +646,7 @@ class InstrumentAdmin(admin.ModelAdmin):
         "status",
         "calibration_progress",
         "error",
+        "created_on",
         "language",
         "form",
         "measure",

@@ -69,6 +69,7 @@ class Instrument(models.Model):
     HEARTBEAT_TIMEOUT = datetime.timedelta(minutes=5)
 
     package = models.FileField(upload_to="instruments/", blank=True)
+    created_on = models.DateTimeField("date created", auto_now_add=True)
     language = models.CharField(max_length=100, blank=True)
     form = models.CharField(max_length=2, blank=True)
     measure = models.CharField(max_length=13, choices=MEASURES, blank=True)
