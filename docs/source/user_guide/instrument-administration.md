@@ -38,7 +38,7 @@ The instrument page shows this check by test length and age: the number of held-
 
 The instrument's status shows _failed_ and its page shows the error. Superusers can see the full traceback under _Background tasks_ › _Instrument calibration runs_.
 
-- **The worker stopped** (e.g. the server restarted, or ran out of memory). Check that the `worker` service is running, then select the instrument on the Instrument list and run _Recalibrate_. An instrument stuck at _calibrating_ for over an hour has most likely lost its worker; _Recalibrate_ restarts it too.
+- **The worker stopped** (e.g. the server restarted, or ran out of memory). While an instrument calibrates, its _Progress_ shows how many Wordbank children have been simulated, or that it is queued and waiting for a worker. If the worker stops sending updates for 5 minutes, _Progress_ says the worker stopped responding. Check that the `worker` service is running, then select the instrument on the Instrument list and run _Recalibrate_. _Recalibrate_ also restarts a calibration still waiting for a worker, but leaves one that a worker is running.
 - **Extending to a longer test failed.** The instrument stays _ready_ for the lengths it was already calibrated for, and its error says what went wrong. Fix the cause and raise the length again.
 - **Anything else.** Rebuild the package with the R script linked on the Add Instrument page and upload it again. If it still fails, report the error and traceback to the e-Babylab maintainers.
 

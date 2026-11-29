@@ -13,7 +13,7 @@ from experiments.models import Instrument, InstrumentCalibration, InstrumentQual
 
 
 @pytest.mark.parametrize(
-    ("status", "revision", "requested", "started_minutes_ago", "expected"),
+    ("status", "revision", "requested", "heartbeat_minutes_ago", "expected"),
     [
         ("ready", cat.METHOD_REVISION, None, None, False),
         ("ready", cat.METHOD_REVISION, 10, None, False),
@@ -21,9 +21,9 @@ from experiments.models import Instrument, InstrumentCalibration, InstrumentQual
         ("ready", None, None, None, True),
         ("ready", cat.METHOD_REVISION, 20, None, True),
         ("failed", cat.METHOD_REVISION, None, None, True),
-        ("calibrating", cat.METHOD_REVISION - 1, None, 5, False),
-        ("calibrating", None, None, 120, True),
-        ("calibrating", None, None, None, True),
+        ("calibrating", cat.METHOD_REVISION - 1, None, 1, False),
+        ("calibrating", None, None, 10, True),
+        ("calibrating", None, None, None, False),
     ],
     ids=[
         "nothing-changed",
@@ -33,44 +33,54 @@ from experiments.models import Instrument, InstrumentCalibration, InstrumentQual
         "longer-max-length",
         "failed",
         "calibrating-now",
-        "calibrating-too-long",
-        "calibrating-never-started",
+        "worker-stopped",
+        "queued",
     ],
 )
 def test_needs_calibration(
-    instrument_row_factory, status, revision, requested, started_minutes_ago, expected
+    instrument_row_factory, status, revision, requested, heartbeat_minutes_ago, expected
 ):
-    """Recalibration runs after a failure, a revision change, a longer test, or a run
-    that has taken far longer than calibration does (its worker was stopped).
+    """Recalibration runs after a failure, a revision change, a longer test, or when
+    a run's worker has stopped sending heartbeats. A queued run isn't restarted.
     """
-    started = (
+    heartbeat = (
         None
-        if started_minutes_ago is None
-        else timezone.now() - datetime.timedelta(minutes=started_minutes_ago)
+        if heartbeat_minutes_ago is None
+        else timezone.now() - datetime.timedelta(minutes=heartbeat_minutes_ago)
     )
     instrument = instrument_row_factory(
-        status=status, method_revision=revision, calibration_started=started
+        status=status, method_revision=revision, calibration_heartbeat=heartbeat
     )
 
     assert instrument.needs_calibration(requested) is expected
 
 
 def test_queue_calibration_marks_the_instrument(instrument_row_factory, monkeypatch):
-    """Queueing sets the status to calibrating straight away, with the time."""
+    """Queueing sets the status to calibrating straight away, with the time.
+
+    The heartbeat and progress of any earlier run are cleared.
+    """
     queued = []
     monkeypatch.setattr(
         calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
     )
-    instrument = instrument_row_factory(status=Instrument.FAILED)
+    instrument = instrument_row_factory(
+        status=Instrument.FAILED,
+        calibration_heartbeat=timezone.now(),
+        calibration_done=5,
+        calibration_total=10,
+    )
 
     calibration.queue_calibration(instrument)
 
     instrument.refresh_from_db()
     assert queued == [instrument.pk]
     assert instrument.status == Instrument.CALIBRATING
-    assert timezone.now() - instrument.calibration_started < datetime.timedelta(
+    assert timezone.now() - instrument.calibration_queued < datetime.timedelta(
         minutes=1
     )
+    assert instrument.calibration_heartbeat is None
+    assert instrument.calibration_done is instrument.calibration_total is None
 
 
 def test_str_names_language_form_measure_and_wordbank_month(instrument_row_factory):
@@ -137,6 +147,9 @@ def test_register_creates_a_ready_instrument(db, cdi_instrument):
     assert instrument.package.name.endswith(".cdi.zip")
     assert instrument.instrumentcalibration_set.count() == 6 * 2 * 3
     assert instrument.instrumentquality_set.filter(age=None, sex=None).count() == 6
+    # every child is simulated twice: train fit plus held-out check, then final fit
+    assert instrument.calibration_done == instrument.calibration_total == 2 * 240
+    assert instrument.calibration_heartbeat is not None
 
 
 def test_register_rejects_a_duplicate(db, cdi_instrument, fixture_package_bytes):
@@ -171,7 +184,7 @@ def test_register_caps_max_length(
 def test_calibration_failure_is_recorded(db, monkeypatch, package_variant):
     """A failed calibration leaves the instrument failed, with the error."""
 
-    def boom(package, max_length):
+    def boom(package, max_length, progress):
         raise RuntimeError("simulation exploded")
 
     monkeypatch.setattr(calibration, "run_calibration", boom)
@@ -197,7 +210,7 @@ def test_failed_extension_keeps_the_working_calibration(
     instrument.refresh_from_db()
     assert instrument.status == Instrument.READY
 
-    def boom(package, max_length):
+    def boom(package, max_length, progress):
         raise RuntimeError("out of memory")
 
     monkeypatch.setattr(calibration, "run_calibration", boom)

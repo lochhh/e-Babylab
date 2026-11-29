@@ -64,8 +64,9 @@ class Instrument(models.Model):
     FAILED = "failed"
     STATUSES = ((CALIBRATING, "calibrating"), (READY, "ready"), (FAILED, "failed"))
     MEASURES = (("production", "production"), ("comprehension", "comprehension"))
-    # Calibration takes minutes; a run going this long lost its worker.
-    CALIBRATION_TIMEOUT = datetime.timedelta(hours=1)
+    # A running calibration updates its heartbeat every few seconds; one this old
+    # means its worker stopped.
+    HEARTBEAT_TIMEOUT = datetime.timedelta(minutes=5)
 
     package = models.FileField(upload_to="instruments/", blank=True)
     language = models.CharField(max_length=100, blank=True)
@@ -85,7 +86,11 @@ class Instrument(models.Model):
         "longest calibrated test", null=True, blank=True
     )
     status = models.CharField(max_length=11, choices=STATUSES, default=CALIBRATING)
-    calibration_started = models.DateTimeField(null=True, blank=True)
+    calibration_queued = models.DateTimeField(null=True, blank=True)
+    # Set by the worker while it calibrates; empty while the run waits for a worker.
+    calibration_heartbeat = models.DateTimeField(null=True, blank=True)
+    calibration_done = models.PositiveIntegerField(null=True, blank=True)
+    calibration_total = models.PositiveIntegerField(null=True, blank=True)
     error = models.TextField(blank=True)
     method_revision = models.PositiveIntegerField(
         "calibrated with method revision", null=True, blank=True
@@ -117,19 +122,24 @@ class Instrument(models.Model):
         Returns:
             True if the last run failed, the stored calibration is from another method
             revision, or ``max_length`` exceeds the calibrated length. While
-            calibrating, True only if the run has gone on longer than
-            ``CALIBRATION_TIMEOUT`` (its worker was stopped).
+            calibrating, True only if the worker has stopped.
 
         """
         if self.status == self.CALIBRATING:
-            started = self.calibration_started
-            return (
-                started is None or timezone.now() - started > self.CALIBRATION_TIMEOUT
-            )
+            return self.worker_stopped()
         return (
             self.status == self.FAILED
             or self.method_revision != cat.METHOD_REVISION
             or (max_length or 0) > (self.max_length or 0)
+        )
+
+    def worker_stopped(self) -> bool:
+        """Whether a started calibration's heartbeat is older than the timeout."""
+        beat = self.calibration_heartbeat
+        return (
+            self.status == self.CALIBRATING
+            and beat is not None
+            and timezone.now() - beat > self.HEARTBEAT_TIMEOUT
         )
 
     def warned_lengths(self) -> set[int]:

@@ -2267,15 +2267,25 @@ class TestInstrumentPackageAdmin:
         ) == {5, 6}
 
     @pytest.mark.parametrize(
-        ("status", "revision", "queued"),
+        ("status", "revision", "heartbeat_minutes_ago", "queued", "text"),
         [
-            ("ready", None, True),
-            ("failed", 1, True),
-            ("ready", 0, True),
-            ("ready", 1, False),
-            ("calibrating", 0, True),
+            ("ready", None, None, True, "queued"),
+            ("failed", 1, None, True, "queued"),
+            ("ready", 0, None, True, "queued"),
+            ("ready", 1, None, False, "nothing changed"),
+            ("calibrating", 0, 10, True, "queued"),
+            ("calibrating", 0, None, True, "queued"),
+            ("calibrating", 0, 1, False, "Still calibrating"),
         ],
-        ids=["never", "failed", "older-revision", "nothing-changed", "restart"],
+        ids=[
+            "never",
+            "failed",
+            "older-revision",
+            "nothing-changed",
+            "worker-stopped",
+            "waiting-for-a-worker",
+            "running",
+        ],
     )
     def test_recalibrate_action(
         self,
@@ -2284,14 +2294,30 @@ class TestInstrumentPackageAdmin:
         monkeypatch,
         status,
         revision,
+        heartbeat_minutes_ago,
         queued,
+        text,
     ):
-        """Recalibrate only queues instruments where something has changed."""
+        """Recalibrate only queues instruments where something has changed.
+
+        A calibration is restarted if its worker stopped or it's still waiting for
+        one, but not while a worker is running it.
+        """
+        import datetime
         from types import SimpleNamespace
+
+        from django.utils import timezone
 
         from experiments.cdi import calibration
 
-        instrument = instrument_row_factory(status=status, method_revision=revision)
+        heartbeat = (
+            None
+            if heartbeat_minutes_ago is None
+            else timezone.now() - datetime.timedelta(minutes=heartbeat_minutes_ago)
+        )
+        instrument = instrument_row_factory(
+            status=status, method_revision=revision, calibration_heartbeat=heartbeat
+        )
         enqueued = []
         monkeypatch.setattr(
             calibration,
@@ -2306,8 +2332,51 @@ class TestInstrumentPackageAdmin:
         )
 
         assert enqueued == ([instrument.pk] if queued else [])
-        text = "queued" if queued else "nothing changed"
         assert text in response.content.decode()
+
+    @pytest.mark.parametrize(
+        ("status", "heartbeat_minutes_ago", "done", "expected"),
+        [
+            (
+                "calibrating",
+                None,
+                None,
+                "Queued at 2026-11-29 14:00, waiting for a worker.",
+            ),
+            ("calibrating", 1, 120, "120 of 480 children simulated"),
+            ("calibrating", 10, 120, "The worker stopped responding at"),
+            ("ready", 10, 480, ""),
+        ],
+        ids=["queued", "running", "worker-stopped", "ready"],
+    )
+    def test_calibration_progress(
+        self, instrument_row_factory, status, heartbeat_minutes_ago, done, expected
+    ):
+        """While calibrating, the instrument shows its progress or a stopped worker."""
+        import datetime
+
+        from django.contrib import admin as django_admin
+        from django.utils import timezone
+
+        heartbeat = (
+            None
+            if heartbeat_minutes_ago is None
+            else timezone.now() - datetime.timedelta(minutes=heartbeat_minutes_ago)
+        )
+        instrument = instrument_row_factory(
+            status=status,
+            calibration_queued=datetime.datetime(
+                2026, 11, 29, 14, 0, tzinfo=datetime.UTC
+            ),
+            calibration_heartbeat=heartbeat,
+            calibration_done=done,
+            calibration_total=480,
+        )
+        model_admin = django_admin.site._registry[Instrument]
+
+        assert expected in model_admin.calibration_progress(instrument)
+        if not expected:
+            assert model_admin.calibration_progress(instrument) == ""
 
     def test_instrument_page_before_calibration_and_with_flagged_cells(
         self, admin_client, instrument_row_factory
