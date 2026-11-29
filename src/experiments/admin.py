@@ -134,8 +134,10 @@ CALIBRATION_HELP_TEXT = " ".join(
 
 INSTRUMENT_HELP_TEXT = format_html(
     "<p>To add an instrument:</p><ol>"
-    '<li>Get a <a href="https://redivis.com">Redivis</a> API token with data read'
-    " scopes (data.metadata and data) and set it as REDIVIS_API_TOKEN.</li>"
+    '<li>Sign up for a free <a href="https://redivis.com">Redivis</a> account and get'
+    ' an API token (required by <a href="https://langcog.github.io/wordbankr/">'
+    "wordbankr</a>) with data read scopes (data.metadata and data). Set it as"
+    " REDIVIS_API_TOKEN.</li>"
     '<li>Download and run this <a href="{url_rscript}">R script</a> with the'
     " language, form and measure. It writes a .cdi.zip package.</li>"
     "<li>Upload the package here.</li>"

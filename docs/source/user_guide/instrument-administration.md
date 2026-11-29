@@ -9,7 +9,7 @@ Instruments are shared by everyone on an e-Babylab server. Only users with permi
 
 An Instrument is a single package file (`.cdi.zip`) built from Wordbank data by an R script. To add one:
 
-1. **Get a Redivis API token.** Wordbank data is served through [Redivis](https://redivis.com). Create an API token with data read scopes (`data.metadata` and `data`) in your Redivis workspace settings, and set it as the environment variable `REDIVIS_API_TOKEN` (for example, add `REDIVIS_API_TOKEN=...` to your `~/.Renviron` file).
+1. **Get a Redivis API token.** The R script downloads Wordbank data with [wordbankr](https://langcog.github.io/wordbankr/), which requires a [Redivis](https://redivis.com) API token: sign up for a free Redivis account, then create a token with data read scopes (`data.metadata` and `data`) in your Redivis workspace settings, and set it as the environment variable `REDIVIS_API_TOKEN` (for example, add `REDIVIS_API_TOKEN=...` to your `~/.Renviron` file).
 2. **Run the R script.** Download the R script linked on the Add Instrument page. Set `LANGUAGE` (Wordbank's language name, e.g. `English (American)`), `FORM` (`WS` or `WG`) and `MEASURE` (`production`, or `comprehension` for WG) at the top of the script, or pass them as arguments:
 
    ```bash
@@ -17,6 +17,35 @@ An Instrument is a single package file (`.cdi.zip`) built from Wordbank data by 
    ```
 
    The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. Small instruments take a few minutes; the largest (e.g. English (American) WS) can take 15 minutes or more, depending on the computer. Words that every child (or no child) knows, and months with too few children to fit, are left out; the script lists them. If no month has enough children, the script stops with an error and writes no package.
+
+   :::{dropdown} Running the script with Docker (no R installation needed)
+   :color: success
+   :icon: light-bulb
+
+   If you don't have R but have [Docker](https://www.docker.com/products/docker-desktop/), you can run the script in a container. Start Docker, then save your token in `~/.config/redivis/env`, replacing `your-token` with your token:
+
+   ```bash
+   mkdir -p ~/.config/redivis
+   echo "REDIVIS_API_TOKEN=your-token" > ~/.config/redivis/env
+   ```
+
+   Then from the folder you saved the script to, run:
+
+   ```bash
+   docker run --rm --env-file ~/.config/redivis/env -v "$PWD":/out -w /out \
+     rocker/r-ver:4 Rscript build_cdi_instrument.R "English (American)" WS production
+   ```
+
+   What each part of the command does:
+
+   - `--rm` deletes the container when the script finishes.
+   - `--env-file ~/.config/redivis/env` passes your Redivis token to the script.
+   - `-v "$PWD":/out` makes your current folder available inside the container as `/out`, and `-w /out` runs the script there, so the package is written to your current folder.
+   - `rocker/r-ver:4` is the container image, a standard R 4 installation; Docker downloads it on the first run.
+   - `Rscript build_cdi_instrument.R "English (American)" WS production` runs the script, as in step 2.
+
+   Each run installs the R packages again, which adds several minutes. To keep them between runs, add `-v rlib:/usr/local/lib/R/site-library` after `--rm`.
+   :::
 3. **Upload the package** on the Add Instrument page. You can also choose the longest test length to calibrate (default 50 items).
 4. **Wait for "ready".** e-Babylab checks the package, then calibrates the instrument in the background, which takes a few minutes. Its status shows _calibrating_, then _ready_ (or _failed_, with the reason; see [If calibration fails](#if-calibration-fails)). Only ready instruments can be chosen for an experiment.
 
