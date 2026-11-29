@@ -824,41 +824,6 @@ class TestImportInstrumentPackage:
 
         assert not Experiment.objects.filter(exp_name="NoPerm copy").exists()
 
-    def test_old_export_imports_without_its_instrument(self, experiment_factory):
-        """Exports with the old 14 CSVs import with no instrument and a warning."""
-        exp = experiment_factory(exp_name="Legacy")
-        zf, data = _parse_zip(export_to_zip(exp.pk))
-        zf.close()
-        data["experiment"][0]["fields"].update(assess_type="COMP", instrument=999)
-        data["instrument"] = [
-            {
-                "model": "experiments.instrument",
-                "pk": 999,
-                "fields": {"instr_name": "old-instr", "words_list": 501},
-            }
-        ]
-        data["media_files"] = {
-            "501": {
-                "original_filename": "words.csv",
-                "zip_path": "media/501_words.csv",
-                "is_image": False,
-                "source": "instrument",
-            }
-        }
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w") as out:
-            out.writestr("experiment.json", json.dumps(data))
-            out.writestr("media/501_words.csv", "word_id,word\n1,au\n")
-
-        warnings = import_from_zip(self._request("u4", True), buf.getvalue())
-
-        assert warnings == [
-            "This export uses the old CDI instrument format. Choose an instrument"
-            " for the experiment."
-        ]
-        assert self._imported("Legacy").instrument is None
-        assert not FilerFile.objects.filter(original_filename="words.csv").exists()
-
     def test_corrupt_bundled_package_stops_the_import(
         self, experiment_factory, cdi_instrument
     ):

@@ -90,12 +90,11 @@ def export_to_zip(experiment_id: Any) -> bytes:
         }
 
     # Collect unique filer objects referenced by this experiment.
-    # Each entry is (filer_obj, source); "instrument" only appears in old exports.
-    filer_objects: dict[str, tuple[FilerFile, str]] = {}
+    filer_objects: dict[str, FilerFile] = {}
 
-    def _collect(filer_obj: FilerFile | None, source: str = "experiment") -> None:
+    def _collect(filer_obj: FilerFile | None) -> None:
         if filer_obj is not None:
-            filer_objects[str(filer_obj.pk)] = (filer_obj, source)
+            filer_objects[str(filer_obj.pk)] = filer_obj
 
     _collect(experiment.loading_image)
     for trial in trials:
@@ -107,16 +106,15 @@ def export_to_zip(experiment_id: Any) -> bytes:
             "original_filename": obj.original_filename,
             "zip_path": f"media/{pk}_{obj.original_filename}",
             "is_image": isinstance(obj, FilerImage),
-            "source": source,
         }
-        for pk, (obj, source) in filer_objects.items()
+        for pk, obj in filer_objects.items()
     }
     json_data["media_files"] = media_files
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("experiment.json", json.dumps(json_data))
-        for pk, (obj, _) in filer_objects.items():
+        for pk, obj in filer_objects.items():
             obj.file.open("rb")
             try:
                 zf.writestr(media_files[pk]["zip_path"], obj.file.read())
@@ -205,12 +203,6 @@ def _resolve_media(
     return pk_map
 
 
-OLD_INSTRUMENT_WARNING = (
-    "This export uses the old CDI instrument format. Choose an instrument for the"
-    " experiment."
-)
-
-
 def _build_label(instrument: Any) -> str:
     return f"{instrument} (script version {instrument.script_version})"
 
@@ -289,7 +281,6 @@ def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
     - A bundled CDI instrument package is matched by its build (language, form,
       measure, data hash, script version). A registered one is reused; otherwise it is
       registered and calibrated, which needs the add permission on instruments.
-    - Exports in the old 14-CSV instrument format import without an instrument.
     - If an experiment with the same name already exists on this instance, the
       imported experiment is renamed with a ``copy`` suffix
       (e.g. ``My Experiment copy``, ``My Experiment copy 1``, …).
@@ -302,7 +293,8 @@ def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
             :func:`export_to_zip`.
 
     Returns:
-        Warnings for the user, e.g. that an old-format instrument was left out.
+        Warnings for the user, e.g. that other builds of its CDI are on this
+        server.
 
     Raises:
         ValueError: If the archive is invalid, or its instrument can't be added.
@@ -337,19 +329,11 @@ def import_from_zip(request: HttpRequest, zip_bytes: bytes) -> list[str]:
                 raw["experiment"][0]["fields"].get("num_words"),
             )
             warnings += instrument_warnings
-        elif "instrument" in raw:
-            warnings.append(OLD_INSTRUMENT_WARNING)
 
         # Step 2: Reconstruct filer media files using an all-or-nothing strategy.
-        # Old exports' instrument CSVs ("source": "instrument") are left out.
         experiments_root = Folder.objects.get(name="experiments", parent=None)
-        exp_media = {
-            pk: meta
-            for pk, meta in media_files.items()
-            if meta.get("source") != "instrument"
-        }
         media_pk_map = _resolve_media(
-            exp_media, experiments_root, exp_name, zip_file, request.user
+            media_files, experiments_root, exp_name, zip_file, request.user
         )
 
     # Step 3: Ensure the imported experiment gets a unique name.
