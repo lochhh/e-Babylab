@@ -2229,7 +2229,8 @@ class TestInstrumentPackageAdmin:
         content = response.content.decode()
         assert response.status_code == 200
         assert "ready" in content
-        assert "Age-only RMSE" in content
+        assert "RMSE of age-and-sex mean" in content
+        assert "border: 1px solid" in content
         assert "10 items" in content
 
     @pytest.mark.parametrize(
@@ -2332,7 +2333,14 @@ class TestInstrumentPackageAdmin:
 
         content = response.content.decode()
         assert "Not calibrated yet." in content
-        assert "7 items, Male, 22 months: 2 children (fallback, small_cell)" in content
+        cell = "<td style='border: 1px solid #ccc; padding: 2px 8px'>{}</td>"
+        assert (
+            "".join(
+                cell.format(v)
+                for v in ("7 items", "Male", "22 months", 2, "fallback, small_cell")
+            )
+            in content
+        )
 
     def test_saving_an_unchanged_max_length_does_not_recalibrate(
         self, admin_client, instrument_row_factory, monkeypatch
@@ -2366,3 +2374,4 @@ def test_cdi_fieldset_takes_the_measure_from_the_instrument(experiment_admin):
     assert cdi["fields"] == ("instrument", "num_words", "typical_dev")
     assert "⚠️ marks instruments" in cdi["description"]
     assert not hasattr(Experiment, "assess_type")
+

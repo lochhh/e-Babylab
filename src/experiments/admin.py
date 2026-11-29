@@ -711,20 +711,43 @@ class InstrumentAdmin(admin.ModelAdmin):
                 "⚠️" if row.warning else "",
             )
 
-        body = format_html_join(
-            "", "<tr>{}</tr>", ((self._cells(cell(r)),) for r in rows)
-        )
         return format_html(
-            "<table><thead><tr><th>Test</th><th>Age</th><th>Children</th><th>r</th>"
-            "<th>RMSE</th><th>Age-only RMSE</th><th></th></tr></thead>"
-            "<tbody>{}</tbody></table>"
-            "<p>⚠️: r below .9, or RMSE at least 80% of guessing from age and sex.</p>",
-            body,
+            "{}<p>⚠️: r below .9, or RMSE at least 80% of the RMSE of the"
+            " age-and-sex mean (guessing each child's score as the mean score of the"
+            " training children of the same age and sex).</p>",
+            self._table(
+                (
+                    "Test",
+                    "Age",
+                    "Children",
+                    "r",
+                    "RMSE",
+                    "RMSE of age-and-sex mean",
+                    "",
+                ),
+                (cell(r) for r in rows),
+            ),
         )
 
-    @staticmethod
-    def _cells(values):
-        return format_html_join("", "<td>{}</td>", ((v,) for v in values))
+    _CELL_STYLE = "border: 1px solid #ccc; padding: 2px 8px"
+
+    @classmethod
+    def _table(cls, headers, rows):
+        """Render a bordered table of plain values."""
+
+        def cells(tag, values):
+            return format_html_join(
+                "",
+                "<{} style='{}'>{}</{}>",
+                ((tag, cls._CELL_STYLE, v, tag) for v in values),
+            )
+
+        return format_html(
+            "<table style='border-collapse: collapse'><thead><tr>{}</tr></thead>"
+            "<tbody>{}</tbody></table>",
+            cells("th", headers),
+            format_html_join("", "<tr>{}</tr>", ((cells("td", r),) for r in rows)),
+        )
 
     @admin.display(description="Calibration cells with few children")
     def flagged_cells(self, obj):
@@ -734,10 +757,18 @@ class InstrumentAdmin(admin.ModelAdmin):
         )
         if not cells:
             return "None."
-        return format_html_join(
-            "",
-            "<div>{} items, {}, {} months: {} children ({})</div>",
-            ((c.length, c.sex, c.age, c.n, c.flags.replace(",", ", ")) for c in cells),
+        return self._table(
+            ("Test", "Sex", "Age", "Children", "Flags"),
+            (
+                (
+                    f"{c.length} items",
+                    c.sex,
+                    f"{c.age} months",
+                    c.n,
+                    c.flags.replace(",", ", "),
+                )
+                for c in cells
+            ),
         )
 
     @admin.action(description="Recalibrate selected instruments")
