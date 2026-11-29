@@ -137,7 +137,7 @@ class TestCustomIndexDashboard:
     """Tests for the Grappelli CustomIndexDashboard configuration."""
 
     def test_init_with_context_appends_correct_modules(self):
-        """init_with_context appends four dashboard modules in the expected order."""
+        """init_with_context appends the dashboard modules in the expected order."""
         from grappelli.dashboard import modules
 
         from config.dashboard import CustomIndexDashboard
@@ -149,16 +149,17 @@ class TestCustomIndexDashboard:
         for child in dashboard.children[1:]:
             assert isinstance(child, modules.ModelList)
 
-    def test_background_tasks_have_their_own_group(self):
-        """Task results are listed under "Background tasks", not "Experiments"."""
+    def test_calibration_runs_have_their_own_group(self):
+        """Calibration runs are under "Background tasks", not "Experiments"."""
         from config.dashboard import CustomIndexDashboard
 
         dashboard = CustomIndexDashboard()
         dashboard.init_with_context(None)
         groups = {child.title: child for child in dashboard.children[1:]}
 
+        assert "background_tasks.*" in groups["Experiments"].exclude
         assert "django_tasks_db.*" in groups["Experiments"].exclude
-        assert list(groups["Background tasks"].models) == ["django_tasks_db.*"]
+        assert list(groups["Background tasks"].models) == ["background_tasks.*"]
 
 
 # ---------------------------------------------------------------------------

@@ -79,6 +79,7 @@ where = ["src"]
 addopts = [
     "--cov=experiments",
     "--cov=config",
+    "--cov=background_tasks",
     "--cov-report=term-missing",
     "--ds=config.settings",
 ]
@@ -89,4 +90,5 @@ testpaths = ["tests"]
 omit = [
     "*/experiments/management/*",
     "*/experiments/migrations/*",
+    "*/background_tasks/migrations/*",
 ]

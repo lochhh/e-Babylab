@@ -2392,3 +2392,61 @@ def test_experiment_page_cannot_add_change_or_delete_instruments(rf, admin_user)
     assert not widget.can_change_related
     assert not widget.can_delete_related
     assert widget.can_view_related
+
+
+class TestCalibrationRunAdmin:
+    """Calibration runs replace the raw task results in the admin."""
+
+    @staticmethod
+    def _run(task_path, instrument_id, status="SUCCESSFUL"):
+        from django_tasks_db.models import DBTaskResult, get_date_max
+
+        return DBTaskResult.objects.create(
+            task_path=task_path,
+            args_kwargs={"args": [instrument_id], "kwargs": {}},
+            backend_name="default",
+            run_after=get_date_max(),
+            status=status,
+        )
+
+    def test_lists_calibration_runs_with_their_instrument(
+        self, admin_client, cdi_instrument
+    ):
+        """Only calibration tasks are listed, each linking to its instrument."""
+        self._run("experiments.cdi.calibration.calibrate_instrument", cdi_instrument.pk)
+        self._run("some.other.task", cdi_instrument.pk)
+        self._run("experiments.cdi.calibration.calibrate_instrument", 999_999)
+
+        response = admin_client.get(
+            reverse("admin:background_tasks_calibrationrun_changelist")
+        )
+
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert "Instrument calibration runs" in content
+        assert (
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+            in content
+        )
+        assert "Deleted instrument 999999" in content
+        assert response.context["cl"].result_count == 2
+
+    def test_calibration_runs_are_their_own_admin_app(self, admin_client):
+        """Calibration runs have their own app page, apart from the experiments."""
+        experiments = admin_client.get(
+            reverse("admin:app_list", args=("experiments",))
+        ).content.decode()
+        tasks = admin_client.get(
+            reverse("admin:app_list", args=("background_tasks",))
+        ).content.decode()
+
+        assert "calibration run" not in experiments.lower()
+        assert "Instrument calibration runs" in tasks
+        assert "Background tasks" in tasks
+
+    def test_raw_task_results_are_not_registered(self):
+        """The generic "Task Results" page is replaced by calibration runs."""
+        from django.contrib import admin as django_admin
+        from django_tasks_db.models import DBTaskResult
+
+        assert DBTaskResult not in django_admin.site._registry
