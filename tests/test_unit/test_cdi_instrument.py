@@ -240,3 +240,17 @@ def test_instruments_record_when_they_were_created(instrument_row_factory):
 
     assert before <= instrument.created_on <= timezone.now()
 
+
+@pytest.mark.parametrize(
+    ("field", "label"),
+    [
+        ("cdi_estimate", "CDI estimate"),
+        ("cdi_mode", "CDI mode"),
+        ("cdi_flags", "CDI flags"),
+    ],
+)
+def test_participant_cdi_fields_are_labelled_cdi(field, label):
+    """The results admin shows CDI in capitals, not "Cdi"."""
+    from experiments.models import SubjectData
+
+    assert SubjectData._meta.get_field(field).verbose_name == label
