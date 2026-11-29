@@ -722,6 +722,30 @@ class TestExperimentFormInstrument:
         assert {ready.pk, calibrating.pk} <= set(current_choices)
         assert failed.pk not in current_choices
 
+    def test_labels_show_children_and_longest_test(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Labels give the Wordbank children and the longest calibrated test."""
+        instrument = instrument_row_factory(n_children=9225, max_length=50)
+
+        label = self._choices(exp_forms.ExperimentForm())[instrument.pk]
+
+        assert label == f"{instrument} · 9,225 children · up to 50 items"
+
+    def test_builds_with_the_same_label_are_told_apart(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Two builds that would share a label get their build hash in it."""
+        first = instrument_row_factory(data_hash="a" * 64, n_children=100)
+        second = instrument_row_factory(data_hash="b" * 64, n_children=100)
+        other = instrument_row_factory(data_hash="c" * 64, n_children=200)
+
+        choices = self._choices(exp_forms.ExperimentForm())
+
+        assert choices[first.pk].endswith("up to 10 items (build aaaaaaa)")
+        assert choices[second.pk].endswith("up to 10 items (build bbbbbbb)")
+        assert choices[other.pk].endswith("up to 10 items")
+
     @pytest.mark.parametrize(
         ("warned_length", "num_words", "marked"),
         [(25, 25, True), (10, 25, False), (10, 10, True)],
@@ -758,7 +782,7 @@ class TestExperimentFormInstrument:
         ]
 
         assert label.startswith("⚠️ ") is marked
-        assert label.endswith(str(instrument))
+        assert str(instrument) in label
 
     @pytest.mark.parametrize(
         ("num_words", "valid"),
