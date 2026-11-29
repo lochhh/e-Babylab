@@ -83,9 +83,11 @@ def test_queue_calibration_marks_the_instrument(instrument_row_factory, monkeypa
     assert instrument.calibration_done is instrument.calibration_total is None
 
 
-def test_str_names_language_form_measure_and_wordbank_month(instrument_row_factory):
-    """Instruments are named by language, form, measure and Wordbank month."""
-    assert str(instrument_row_factory()) == "Norwegian WS production · Wordbank 2026-11"
+def test_str_names_language_form_measure_and_wordbank_date(instrument_row_factory):
+    """Instruments are named by language, form, measure and Wordbank retrieval date."""
+    assert (
+        str(instrument_row_factory()) == "Norwegian WS production · Wordbank 2026-11-27"
+    )
 
 
 def test_deleting_a_used_instrument_is_blocked(

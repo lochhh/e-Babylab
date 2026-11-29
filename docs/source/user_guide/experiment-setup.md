@@ -76,7 +76,7 @@ The **Templates** section provides a "What You See Is What You Get" (_WYSIWYG ed
 CDI Administration
 :::
 
-The **CDI Administration** section allows users to optionally administer adaptive, short-form CDIs ([Chai et al., 2020](https://doi.org/10.1044/2020_JSLHR-20-00361); [Mayor & Mani, 2019](https://doi.org/10.3758/s13428-018-1146-0)) alongside an experimental task, or as an experiment itself (without an experimental task). Choose the CDI **`Instrument`**; its name says whether it measures production or comprehension (e.g. _Norwegian WG comprehension · Wordbank 2026-11_). Only instruments that have finished calibrating are listed. See also [Instrument Administration](instrument-administration.md) for how to add an Instrument.
+The **CDI Administration** section allows users to optionally administer adaptive, short-form CDIs ([Chai et al., 2020](https://doi.org/10.1044/2020_JSLHR-20-00361); [Mayor & Mani, 2019](https://doi.org/10.3758/s13428-018-1146-0)) alongside an experimental task, or as an experiment itself (without an experimental task). Choose the CDI **`Instrument`**. Each is listed with the measure (production or comprehension), the date its Wordbank data was retrieved, the number of Wordbank children it was built from and its longest calibrated test (e.g. _Norwegian WG comprehension · Wordbank 2026-11-27 · 1,042 children · up to 50 items_). Only instruments that have finished calibrating are listed. See also [Instrument Administration](instrument-administration.md) for how to add an Instrument.
 
 **`Vocabulary checklist length`** determines how many CDI items will be administered. It must be between 5 and the instrument's longest calibrated test (50 items unless it was changed on the instrument page).
 

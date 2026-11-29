@@ -107,10 +107,10 @@ class Instrument(models.Model):
         ]
 
     def __str__(self):
-        """Return e.g. "Norwegian WS production · Wordbank 2026-11"."""
+        """Return e.g. "Norwegian WS production · Wordbank 2026-11-27"."""
         return (
             f"{self.language} {self.form} {self.measure}"
-            f" · Wordbank {self.wordbank_retrieved:%Y-%m}"
+            f" · Wordbank {self.wordbank_retrieved:%Y-%m-%d}"
         )
 
     def needs_calibration(self, max_length: int | None = None) -> bool:

@@ -3,6 +3,7 @@
 import datetime
 import logging
 import uuid
+from collections import Counter
 from typing import ClassVar
 
 from django import forms
@@ -253,6 +254,9 @@ class ExperimentForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         """Offer ready instruments, marking those with warnings at this test length.
 
+        Each label gives the Wordbank children and the longest calibrated test; builds
+        that would still share a label are told apart by their data hash.
+
         The experiment's current instrument stays listed even while it recalibrates.
         """
         super().__init__(*args, **kwargs)
@@ -271,9 +275,24 @@ class ExperimentForm(forms.ModelForm):
             .exclude(flags="")
             .values_list("instrument", flat=True)
         )
-        field.label_from_instance = lambda obj: (
-            f"⚠️ {obj}" if obj.pk in warned else str(obj)
-        )
+
+        def describe(obj):
+            parts = [str(obj)]
+            if obj.n_children:
+                parts.append(f"{obj.n_children:,} children")
+            if obj.max_length:
+                parts.append(f"up to {obj.max_length} items")
+            return " · ".join(parts)
+
+        names = Counter(describe(instrument) for instrument in field.queryset)
+
+        def label(obj):
+            name = describe(obj)
+            if names[name] > 1:  # e.g. two builds of the same size on the same day
+                name = f"{name} (build {obj.data_hash[:7]})"
+            return f"⚠️ {name}" if obj.pk in warned else name
+
+        field.label_from_instance = label
 
     def clean(self):
         """Check the test length is one the instrument is calibrated for."""

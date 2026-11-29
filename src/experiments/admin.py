@@ -633,6 +633,7 @@ class InstrumentAdmin(admin.ModelAdmin):
         "__str__",
         "status",
         "calibration_progress",
+        "n_children",
         "max_length",
         "method_revision",
     )
