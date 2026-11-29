@@ -2205,6 +2205,21 @@ class TestInstrumentPackageAdmin:
         assert response.status_code == 200
         assert "not a valid .cdi.zip package" in response.content.decode()
 
+    def test_instrument_list_and_page_show_the_date_created(
+        self, admin_client, cdi_instrument
+    ):
+        """The Instrument list and page show the date each instrument was created."""
+        created = f"{timezone.localtime(cdi_instrument.created_on):%Y}"
+        listing = admin_client.get(
+            reverse("admin:experiments_instrument_changelist")
+        ).content.decode()
+        page = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+        ).content.decode()
+
+        assert "column-created_on" in listing
+        assert "Date created" in page and created in page
+
     def test_add_page_explains_why_a_redivis_token_is_needed(self, admin_client):
         """The add page links wordbankr, which reads Wordbank from Redivis."""
         content = admin_client.get(

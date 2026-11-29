@@ -230,3 +230,13 @@ def test_failed_extension_keeps_the_working_calibration(
     assert set(
         instrument.instrumentcalibration_set.values_list("length", flat=True)
     ) == {5}
+
+
+def test_instruments_record_when_they_were_created(instrument_row_factory):
+    """Like experiments, an instrument stores the date it was created."""
+    before = timezone.now()
+
+    instrument = instrument_row_factory()
+
+    assert before <= instrument.created_on <= timezone.now()
+
