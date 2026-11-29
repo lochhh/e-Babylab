@@ -810,7 +810,9 @@ class SubjectData(models.Model):
     # id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     id = models.CharField("Unique ID", primary_key=True, max_length=36)
     participant_id = models.IntegerField("Participant Number", blank=True, null=True)
-    cdi_estimate = models.FloatField(null=True, blank=True, default=None)
+    cdi_estimate = models.FloatField(
+        "CDI estimate", null=True, blank=True, default=None
+    )
     cdi_mode = models.IntegerField("CDI mode", null=True, blank=True)
     cdi_flags = models.CharField("CDI flags", max_length=200, blank=True)
     experiment = models.ForeignKey(Experiment, on_delete=models.PROTECT)
