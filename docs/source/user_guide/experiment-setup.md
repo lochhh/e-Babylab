@@ -83,7 +83,7 @@ The **CDI Administration** section allows users to optionally administer adaptiv
 Instruments marked ⚠️ have quality warnings at the experiment's test length: their estimates were poor for some ages when e-Babylab checked them on held-out Wordbank children. See the instrument page for details before choosing one. The marks follow the saved test length, so save the experiment after changing it to update them.
 
 :::{important}
-It is necessary to obtain information on the participant's age and sex in the participant form (configured in Demographic Information) as this is required to compute CDI estimates for the participant. Participants whose age the instrument has no norms for (outside its ages, or a month left out for too few Wordbank children) are scored with the nearest age it has, and their estimate is flagged `nearest_age`.
+It is necessary to obtain information on the participant's age and sex in the participant form (configured in Demographic Information) as this is required to compute CDI estimates for the participant. Participants whose age the instrument has no norms for (outside its ages, or a month left out for too few Wordbank children) are scored with the nearest age it has, however far, and their estimate is flagged `nearest_age`. Keep the age question's range within the instrument's ages, shown on the instrument page; a narrower range, even a single month, is fine.
 :::
 
 (target-consent-form)=

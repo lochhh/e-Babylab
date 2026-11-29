@@ -16,20 +16,30 @@ An Instrument is a single package file (`.cdi.zip`) built from Wordbank data by 
    Rscript build_cdi_instrument.R "English (American)" WS production
    ```
 
-   The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. The largest instruments take about 10 minutes. Words that every child (or no child) knows, and months with too few children to fit, are left out; the script lists them. Children whose month is left out are scored with the nearest month that has norms.
+   The script installs the R packages it needs, downloads the data and writes a file such as `english-american-ws-production-2026-11-27.cdi.zip`. Small instruments take a few minutes; the largest (e.g. English (American) WS) can take 15 minutes or more, depending on the computer. Words that every child (or no child) knows, and months with too few children to fit, are left out; the script lists them. If no month has enough children, the script stops with an error and writes no package.
 3. **Upload the package** on the Add Instrument page. You can also choose the longest test length to calibrate (default 50 items).
-4. **Wait for "ready".** e-Babylab checks the package, then calibrates the instrument in the background, which takes a few minutes. Its status shows _calibrating_, then _ready_ (or _failed_, with the reason). Only ready instruments can be chosen for an experiment.
+4. **Wait for "ready".** e-Babylab checks the package, then calibrates the instrument in the background, which takes a few minutes. Its status shows _calibrating_, then _ready_ (or _failed_, with the reason; see [If calibration fails](#if-calibration-fails)). Only ready instruments can be chosen for an experiment.
 
 Uploading a package that is already on the server shows the existing instrument instead of adding a copy. A package built from newer Wordbank data is a new instrument; experiments keep the instrument they were set up with.
 
 ## Calibration and quality
 
-When an instrument is added, e-Babylab runs its own adaptive test on the Wordbank children in the package and fits how the test's raw score relates to each child's full-CDI score, separately for every test length, age and sex. It also checks the result on children held out from the fit, comparing it with simply guessing each child's score from their age and sex.
+When an instrument is added, e-Babylab runs its own adaptive test on the Wordbank children in the package and fits how the test's raw score relates to each child's full-CDI score, separately for every test length, age and sex. It also checks the result on children held out from the fit, comparing it with a baseline that ignores the test: guessing each child's score as the mean score of the training children of the same age and sex.
 
-The instrument page shows this check by test length and age: the number of held-out children, the correlation (r) and the error (RMSE, in words) of the estimates, and the error of the age-and-sex guess. Ages are marked ⚠️ when r is below .9 or the error is at least 80% of the age-and-sex guess's error. The page also lists calibration cells with fewer than 20 children. Instruments with any such warning at an experiment's test length are marked ⚠️ in the experiment's instrument list.
+The instrument page shows this check by test length and age: the number of held-out children, the correlation (r) and the error (RMSE, in words) of the estimates, and the RMSE of the age-and-sex mean. Ages are marked ⚠️ when r is below .9 or the RMSE is at least 80% of the baseline's, i.e. when the test adds little over knowing the child's age and sex. The page also lists calibration cells with fewer than 20 children. Instruments with any such warning at an experiment's test length are marked ⚠️ in the experiment's instrument list.
 
-**Test length.** An instrument is calibrated for 5 items up to its longest calibrated test length. To use a longer test, increase the instrument's longest calibrated test on its page; e-Babylab recalibrates it in the background. This length can't be lowered.
+**Test length.** An experiment can use any test length from 5 items up to the instrument's longest calibrated test (50 items unless chosen otherwise at upload). To use a longer test, increase the instrument's longest calibrated test on its page; e-Babylab recalibrates it in the background. The longest calibrated test can only be raised, not lowered: shorter tests are always calibrated, and lowering it would take lengths away from experiments that use them.
 
-**Recalibrate.** The _Recalibrate_ action on the Instrument list re-runs the calibration, but only when something has changed: the last run failed, a longer test length was requested, or e-Babylab's scoring method has changed since. After an update that changes the scoring method, instruments are recalibrated automatically. Participants who finish the CDI while an instrument is calibrating get their estimate once calibration finishes.
+**Recalibrate.** The _Recalibrate_ action on the Instrument list re-runs the calibration, but only when something has changed: the last run failed, a longer test length was requested, or an e-Babylab update changed how the adaptive test picks words or computes estimates (each such update raises a method revision number, shown on the instrument page). After such an update, instruments are recalibrated automatically. Participants who finish the CDI while an instrument is calibrating get their estimate once calibration finishes.
+
+**Ages.** The instrument page shows the youngest and oldest age the instrument has norms for. Participants of other ages, however far outside, are scored with the nearest age that has norms and flagged `nearest_age`, so keep the age question's range in the experiment within the instrument's ages (a narrower range, even a single month, is fine).
+
+## If calibration fails
+
+The instrument's status shows _failed_ and its page shows the error. Superusers can see the full traceback under _Background tasks_ › _Instrument calibration runs_.
+
+- **The worker stopped** (e.g. the server restarted, or ran out of memory). Check that the `worker` service is running, then select the instrument on the Instrument list and run _Recalibrate_. An instrument stuck at _calibrating_ for over an hour has most likely lost its worker; _Recalibrate_ restarts it too.
+- **Extending to a longer test failed.** The instrument stays _ready_ for the lengths it was already calibrated for, and its error says what went wrong. Fix the cause and raise the length again.
+- **Anything else.** Rebuild the package with the R script linked on the Add Instrument page and upload it again. If it still fails, report the error and traceback to the e-Babylab maintainers.
 
 **Known limitation.** Estimates for late talkers (children who know far fewer words than others their age) tend to be too high, because few Wordbank children of that age answer "no" to the easier words. This is planned to improve in a later version of the R script.
