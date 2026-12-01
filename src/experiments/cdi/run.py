@@ -102,7 +102,10 @@ def _calibration_line(instrument, length, sex, age):
 
 
 def estimate_cdi(run_uuid, _recheck=False):
-    """Score a participant's CDI answers and store the estimate, mode and flags.
+    """Score a participant's CDI answers and store their scores and flags.
+
+    The scores are the calibrated (BabyLex) estimate and its mode, and the IRT theta
+    and the full-CDI score that theta predicts.
 
     Ages without norms (outside the instrument's ages, or in a gap) use the nearest
     age that has them (flag ``nearest_age``). Without a calibration for the current
@@ -131,11 +134,12 @@ def estimate_cdi(run_uuid, _recheck=False):
     if norm_age != age:
         flags.append("nearest_age")
 
-    # the latest answer to each word counts
-    latest = (
+    # the latest answer to each word counts; ids follow the order words were asked
+    latest = sorted(
         CdiResult.objects.filter(subject=run_uuid, word_id__isnull=False)
         .order_by("word_id", "-id")
-        .distinct("word_id")
+        .distinct("word_id"),
+        key=lambda r: r.id,
     )
     index = {word_id: i for i, word_id in enumerate(package.word_ids)}
     answered = [
@@ -146,6 +150,8 @@ def estimate_cdi(run_uuid, _recheck=False):
     mode = cat.mode(
         package.norms("all", sex, norm_age), items, responses, package.max_total
     )
+    a, b = package.irt("all")
+    theta = cat.ability(cat.make_item_bank(a, b), items, responses)
 
     line = _calibration_line(instrument, experiment.num_words, sex, norm_age)
     if line:
@@ -159,9 +165,21 @@ def estimate_cdi(run_uuid, _recheck=False):
 
     subject_data.cdi_estimate = estimate
     subject_data.cdi_mode = mode
+    subject_data.cdi_theta_estimate = cat.expected_total(a, b, theta)
+    subject_data.cdi_irt_theta = theta
     subject_data.cdi_flags = ",".join(flags)
-    subject_data.save(update_fields=["cdi_estimate", "cdi_mode", "cdi_flags"])
-    logger.info("CDI estimate: %s (mode %s, flags %s)", estimate, mode, flags)
+    subject_data.save(
+        update_fields=[
+            "cdi_estimate",
+            "cdi_mode",
+            "cdi_theta_estimate",
+            "cdi_irt_theta",
+            "cdi_flags",
+        ]
+    )
+    logger.info(
+        "CDI estimate: %s (mode %s, theta %s, flags %s)", estimate, mode, theta, flags
+    )
     # Calibration may have finished while this ran, after its re-score of pending
     # participants: check again so this one isn't missed.
     if (

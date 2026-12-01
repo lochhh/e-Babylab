@@ -198,8 +198,10 @@ class Reporter:
                     answer_base, subject.created.date()
                 )
 
-            subject_data["CDI estimate"] = subject.cdi_estimate
+            subject_data["Babylex CDI estimate"] = subject.cdi_estimate
             subject_data["CDI mode"] = subject.cdi_mode
+            subject_data["Theta-based CDI estimate"] = subject.cdi_theta_estimate
+            subject_data["CDI IRT theta"] = subject.cdi_irt_theta
             subject_data["CDI flags"] = subject.cdi_flags
             instrument = subject.experiment.instrument
             subject_data["CDI instrument"] = str(instrument) if instrument else ""
