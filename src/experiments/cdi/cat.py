@@ -103,6 +103,16 @@ def next_item(
     return item, float(theta)
 
 
+def _replay(
+    bank: ItemBank, administered: Sequence[int], responses: Sequence[int]
+) -> tuple[int, float]:
+    theta = START_THETA
+    item = first_item(bank)
+    for k in range(1, len(administered) + 1):
+        item, theta = next_item(bank, administered[:k], responses[:k], theta)
+    return item, theta
+
+
 def reselect(
     bank: ItemBank, administered: Sequence[int], responses: Sequence[int]
 ) -> tuple[int, float]:
@@ -120,11 +130,50 @@ def reselect(
         The next item and the updated ability estimate.
 
     """
-    theta = START_THETA
-    item = first_item(bank)
-    for k in range(1, len(administered) + 1):
-        item, theta = next_item(bank, administered[:k], responses[:k], theta)
-    return item, theta
+    return _replay(bank, administered, responses)
+
+
+def ability(
+    bank: ItemBank, administered: Sequence[int], responses: Sequence[int]
+) -> float | None:
+    """Return the IRT ability (theta) after every answer.
+
+    The estimate is replayed from ``START_THETA`` along the items in the order they
+    were asked, as the live test computes it. While all answers are the same,
+    catsim's heuristic moves theta toward the item difficulties, so it stays finite.
+
+    Args:
+        bank: The item bank.
+        administered: Items asked, in order.
+        responses: The 0/1 answer to each of them.
+
+    Returns:
+        Theta on the instrument's IRT scale, or ``None`` with no answers.
+
+    """
+    if len(administered) == 0:
+        return None
+    return _replay(bank, administered, responses)[1]
+
+
+def expected_total(a: np.ndarray, b: np.ndarray, theta: float | None) -> float | None:
+    r"""Return the full-CDI score a child of ability ``theta`` is expected to get.
+
+    The sum over every word on the form of its 2PL probability of a yes:
+    :math:`\sum_i 1 / (1 + e^{-a_i (\theta - b_i)})`.
+
+    Args:
+        a: Discrimination per word.
+        b: Difficulty per word.
+        theta: The ability estimate, or ``None``.
+
+    Returns:
+        The expected number of words, or ``None`` without a theta.
+
+    """
+    if theta is None:
+        return None
+    return float(np.sum(1 / (1 + np.exp(-a * (theta - b)))))
 
 
 def simulate_test(
