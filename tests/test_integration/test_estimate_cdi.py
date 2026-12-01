@@ -64,6 +64,28 @@ def test_golden_children(cdi_subject_factory, cdi_instrument, case):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("case", _GOLDEN[:3], ids=lambda case: str(case["data_id"]))
+def test_theta_is_the_ability_over_the_items_in_the_order_asked(
+    cdi_subject_factory, cdi_instrument, case
+):
+    """The stored theta replays the answers in the order the words were asked."""
+    answers, age, sex = _golden_answers(cdi_instrument, case)
+    subject = cdi_subject_factory(answers, age=age, sex=sex)
+    bank = cat.make_item_bank(*cdi_package.load(cdi_instrument).irt("all"))
+
+    estimate_cdi(subject.pk)
+
+    subject.refresh_from_db()
+    items = [item for item, _ in answers]
+    responses = [int(response) for _, response in answers]
+    assert subject.cdi_irt_theta == pytest.approx(cat.ability(bank, items, responses))
+    a, b = cdi_package.load(cdi_instrument).irt("all")
+    assert subject.cdi_theta_estimate == pytest.approx(
+        cat.expected_total(a, b, subject.cdi_irt_theta)
+    )
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("response", [False, True], ids=["all-no", "all-yes"])
 def test_uniform_answers_stay_within_zero_and_n(
     cdi_subject_factory, cdi_instrument, response
@@ -157,6 +179,8 @@ def test_estimate_waits_for_calibration_then_is_filled_in(
         subject.refresh_from_db()
         assert subject.cdi_estimate is None
         assert subject.cdi_mode is not None
+        assert subject.cdi_irt_theta is not None
+        assert subject.cdi_theta_estimate is not None
         assert "pending_calibration" in subject.cdi_flags
 
         calibrate_instrument.call(cdi_instrument.pk)

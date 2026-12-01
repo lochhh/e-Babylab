@@ -2151,11 +2151,13 @@ def test_eye_off_text(counts, text):
 
 
 def test_subject_data_admin_shows_cdi_scoring(subject_data_admin):
-    """The participant page shows the CDI estimate with its mode and flags."""
+    """The participant page shows the CDI estimate with its other scores and flags."""
     fields = subject_data_admin.readonly_fields
 
     assert fields.index("cdi_mode") == fields.index("cdi_estimate") + 1
-    assert fields.index("cdi_flags") == fields.index("cdi_mode") + 1
+    assert fields.index("cdi_theta_estimate") == fields.index("cdi_mode") + 1
+    assert fields.index("cdi_irt_theta") == fields.index("cdi_theta_estimate") + 1
+    assert fields.index("cdi_flags") == fields.index("cdi_irt_theta") + 1
 
 
 class TestInstrumentPackageAdmin:

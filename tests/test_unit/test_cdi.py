@@ -82,6 +82,8 @@ def test_last_answer_scores_and_moves_on(client, cdi_subject_factory, with_list,
     assert CdiResult.objects.filter(subject=subject).count() == 5
     subject.refresh_from_db()
     assert subject.cdi_mode is not None
+    assert subject.cdi_irt_theta is not None
+    assert subject.cdi_theta_estimate is not None
     assert subject.cdi_estimate is not None
 
 

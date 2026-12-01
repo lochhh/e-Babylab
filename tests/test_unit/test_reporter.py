@@ -236,7 +236,7 @@ def test_create_subject_worksheet(
     assert "Experiment Name" in df.data
     assert "Participant UUID" in df.data
     # CDI keys are always present even when no CdiResult objects exist
-    assert "CDI estimate" in df.data
+    assert "Babylex CDI estimate" in df.data
     # consent question key uses 1-based position prefix
     assert "1. Agree?" in df.data
     # age answer key uses 1-based position prefix
@@ -950,7 +950,7 @@ def test_pause_row_sharing_trial_number_keeps_unique(
 def test_subject_worksheet_reports_the_cdi_scoring(
     monkeypatch, tmp_path, cdi_subject_factory
 ):
-    """The participant sheet names the instrument and lists mode, flags and answers.
+    """The participant sheet names the instrument and lists scores, flags and answers.
 
     Answer columns read "word [item id]", so items that share a word stay apart;
     answers recorded without an item id keep the word alone.
@@ -959,6 +959,7 @@ def test_subject_worksheet_reports_the_cdi_scoring(
 
     subject = cdi_subject_factory(answers=[(0, True), (1, False)])
     subject.cdi_estimate, subject.cdi_mode = 120.5, 118
+    subject.cdi_irt_theta, subject.cdi_theta_estimate = -0.25, 131.2
     subject.cdi_flags = "nearest_age"
     subject.save()
     CdiResult.objects.create(
@@ -973,11 +974,15 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     data = rep.create_subject_worksheet(subject).data
 
     assert data["CDI instrument"] == str(subject.experiment.instrument)
-    assert (data["CDI estimate"], data["CDI mode"]) == (120.5, 118)
+    assert (data["Babylex CDI estimate"], data["CDI mode"]) == (120.5, 118)
+    assert data["Theta-based CDI estimate"] == 131.2
+    assert data["CDI IRT theta"] == -0.25
     assert data["CDI flags"] == "nearest_age"
     assert data["mamma [11]"] is True
     assert data["mamma [12]"] is False
     assert data["old"] is True
     assert "mamma" not in data
     keys = list(data)
-    assert keys.index("CDI mode") == keys.index("CDI estimate") + 1
+    assert keys.index("CDI mode") == keys.index("Babylex CDI estimate") + 1
+    assert keys.index("Theta-based CDI estimate") == keys.index("CDI mode") + 1
+    assert keys.index("CDI IRT theta") == keys.index("Theta-based CDI estimate") + 1
