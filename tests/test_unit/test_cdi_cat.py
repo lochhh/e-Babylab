@@ -102,6 +102,62 @@ def test_reselect_picks_what_the_test_would_have(package, bank, asked):
     assert item == items[asked]
 
 
+@pytest.mark.parametrize("child", [0, 3, 5])
+def test_ability_is_the_theta_after_the_last_answer(package, bank, child):
+    """The ability is the theta the live test reaches after every answer."""
+    answers = package.cohort.answers[child]
+    items, responses = cat.simulate_test(bank, answers, 10)
+    theta = cat.START_THETA
+    for k in range(1, len(items) + 1):
+        _, theta = cat.next_item(bank, items[:k], responses[:k], theta)
+
+    assert cat.ability(bank, items, responses) == pytest.approx(theta)
+
+
+@pytest.mark.parametrize("response", [0, 1], ids=["all-no", "all-yes"])
+def test_ability_is_finite_for_uniform_answers(package, bank, response):
+    """All-no and all-yes answers still give a finite ability."""
+    items, responses = cat.simulate_test(bank, np.full(package.n_words, response), 10)
+
+    assert np.isfinite(cat.ability(bank, items, responses))
+
+
+def test_ability_without_items_is_none(bank):
+    """With nothing answered there is no ability estimate."""
+    assert cat.ability(bank, [], []) is None
+
+
+@pytest.mark.parametrize(
+    ("theta", "expected"),
+    [
+        pytest.param(0.0, 1 / (1 + np.exp(1)) + 1 / (1 + np.exp(-2)), id="zero"),
+        pytest.param(1.0, 0.5 + 1 / (1 + np.exp(-4)), id="one"),
+    ],
+)
+def test_expected_total_sums_the_probability_of_each_word(theta, expected):
+    """The expected total adds every word's 2PL probability of a yes."""
+    a = np.array([1.0, 2.0])
+    b = np.array([1.0, -1.0])
+
+    assert cat.expected_total(a, b, theta) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("theta", "bound"), [(-50.0, 0), (50.0, "n")], ids=["low", "high"]
+)
+def test_expected_total_approaches_zero_and_n(package, theta, bound):
+    """Very low and very high thetas expect none and all of the words."""
+    a, b = package.irt("all")
+    expected = 0 if bound == 0 else package.n_words
+
+    assert cat.expected_total(a, b, theta) == pytest.approx(expected, abs=1e-6)
+
+
+def test_expected_total_without_theta_is_none(package):
+    """Without a theta there is no expected total."""
+    assert cat.expected_total(*package.irt("all"), None) is None
+
+
 @pytest.mark.parametrize("k", [5, 7])
 def test_shorter_test_is_a_prefix_of_a_longer_one(package, bank, k):
     """A k-item test asks the first k items of a longer test."""
