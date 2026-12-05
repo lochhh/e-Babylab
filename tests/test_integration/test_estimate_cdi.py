@@ -53,10 +53,9 @@ def test_golden_children(cdi_subject_factory, cdi_instrument, case):
     estimate = estimate_cdi(subject.pk)
 
     subject.refresh_from_db()
-    assert subject.cdi_mode == case["modes"]["10"]
     assert estimate == pytest.approx(
         cat.calibrated_estimate(
-            subject.cdi_mode, line.alpha, line.beta, cdi_instrument.n_words
+            case["modes"]["10"], line.alpha, line.beta, cdi_instrument.n_words
         )
     )
     assert subject.cdi_estimate == pytest.approx(estimate)
@@ -133,11 +132,16 @@ def test_sex_matches_the_first_choice_ignoring_case_and_spaces(
     male_line = InstrumentCalibration.objects.get(
         instrument=cdi_instrument, length=LENGTH, sex="Male", age=23
     )
-    male_estimate = estimate_cdi(male.pk)
-    male.refresh_from_db()
-    assert male_estimate == pytest.approx(
+    package = cdi_package.load(cdi_instrument)
+    male_mode = cat.mode(
+        package.norms("all", "Male", 23),
+        list(range(LENGTH)),
+        [1] * LENGTH,
+        package.max_total,
+    )
+    assert estimate_cdi(male.pk) == pytest.approx(
         cat.calibrated_estimate(
-            male.cdi_mode, male_line.alpha, male_line.beta, cdi_instrument.n_words
+            male_mode, male_line.alpha, male_line.beta, cdi_instrument.n_words
         )
     )
 
@@ -178,7 +182,6 @@ def test_estimate_waits_for_calibration_then_is_filled_in(
         assert estimate_cdi(subject.pk) is None
         subject.refresh_from_db()
         assert subject.cdi_estimate is None
-        assert subject.cdi_mode is not None
         assert subject.cdi_irt_theta is not None
         assert subject.cdi_theta_estimate is not None
         assert "pending_calibration" in subject.cdi_flags

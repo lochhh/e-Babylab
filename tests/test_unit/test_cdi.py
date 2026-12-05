@@ -81,7 +81,6 @@ def test_last_answer_scores_and_moves_on(client, cdi_subject_factory, with_list,
     assert response.url == reverse(route, args=(subject.pk,))
     assert CdiResult.objects.filter(subject=subject).count() == 5
     subject.refresh_from_db()
-    assert subject.cdi_mode is not None
     assert subject.cdi_irt_theta is not None
     assert subject.cdi_theta_estimate is not None
     assert subject.cdi_estimate is not None
@@ -190,7 +189,7 @@ def test_correcting_after_the_end_rescores(client, cdi_subject_factory):
         _answer_page(client, subject, k, False)
     first = client.session["words"][0]
     subject.refresh_from_db()
-    mode_before = subject.cdi_mode
+    theta_before = subject.cdi_irt_theta
 
     response = _answer_page(client, subject, 0, True)
 
@@ -198,4 +197,4 @@ def test_correcting_after_the_end_rescores(client, cdi_subject_factory):
     assert response.url == reverse("experiments:experimentEnd", args=(subject.pk,))
     assert _latest(subject, first).response is True
     subject.refresh_from_db()
-    assert subject.cdi_mode != mode_before
+    assert subject.cdi_irt_theta != theta_before

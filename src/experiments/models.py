@@ -813,7 +813,6 @@ class SubjectData(models.Model):
     cdi_estimate = models.FloatField(
         "Babylex CDI estimate", null=True, blank=True, default=None
     )
-    cdi_mode = models.IntegerField("CDI mode", null=True, blank=True)
     cdi_theta_estimate = models.FloatField(
         "Theta-based CDI estimate", null=True, blank=True, default=None
     )

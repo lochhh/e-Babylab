@@ -599,20 +599,20 @@ a full Wordbank package takes minutes.
 - [x] Run as a participant: 23 months old, first sex option. **Expect:**
   - CDI words appear one at a time, and none repeats;
   - after 10 answers you go on to the experiment (or the end page).
-- [x] In the admin, open that participant. **Expect:** the CDI estimate is between 0 and 731, the CDI mode is filled in, and the CDI flags are empty or only `small_cell`/`fallback`.
+- [x] In the admin, open that participant. **Expect:** the Babylex and theta-based CDI estimates are between 0 and 731, the CDI IRT theta is filled in, and the CDI flags are empty or only `small_cell`/`fallback`.
 - [x] Run a participant whose age is outside 22–24 months (widen the age range temporarily). **Expect:** an estimate with the `nearest_age` flag.
 - [x] Answer a word, press the browser's Back button, change that answer and submit. **Expect:**
   - the next word is chosen again from the changed answer (it can differ from the one you'd reached), and nothing is stored for the word you'd reached;
   - in the admin, the participant has one answer per word, and the earlier word's is the changed one;
   - the test still ends after the set number of distinct words.
-- [x] After the last word, press Back, change an answer and submit. **Expect:** you go on to the experiment or end page again, and the CDI estimate and mode are recomputed with the changed answer.
+- [x] After the last word, press Back, change an answer and submit. **Expect:** you go on to the experiment or end page again, and the CDI scores are recomputed with the changed answer.
 - [ ] Pending calibration:
   1. stop the worker;
   2. raise the instrument's longest test to 30 and set the experiment to 30 words;
   3. run a participant. **Expect:** an empty estimate with flag `pending_calibration`;
   4. start the worker. **Expect:** after calibration, the participant has an estimate and the flag is gone.
 - [x] Download the experiment's results. **Expect:**
-  - "CDI estimate", "CDI mode" and "CDI flags" columns;
+  - "Babylex CDI estimate", "Theta-based CDI estimate", "CDI IRT theta" and "CDI flags" columns;
   - the instrument shown as "Norwegian WS production · Wordbank YYYY-MM-DD";
   - word columns named "word [item id]", with duplicate words labelled by category.
 

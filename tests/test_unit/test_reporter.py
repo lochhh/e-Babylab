@@ -958,7 +958,7 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     from experiments.models import CdiResult
 
     subject = cdi_subject_factory(answers=[(0, True), (1, False)])
-    subject.cdi_estimate, subject.cdi_mode = 120.5, 118
+    subject.cdi_estimate = 120.5
     subject.cdi_irt_theta, subject.cdi_theta_estimate = -0.25, 131.2
     subject.cdi_flags = "nearest_age"
     subject.save()
@@ -974,7 +974,8 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     data = rep.create_subject_worksheet(subject).data
 
     assert data["CDI instrument"] == str(subject.experiment.instrument)
-    assert (data["Babylex CDI estimate"], data["CDI mode"]) == (120.5, 118)
+    assert data["Babylex CDI estimate"] == 120.5
+    assert "CDI mode" not in data
     assert data["Theta-based CDI estimate"] == 131.2
     assert data["CDI IRT theta"] == -0.25
     assert data["CDI flags"] == "nearest_age"
@@ -983,6 +984,5 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     assert data["old"] is True
     assert "mamma" not in data
     keys = list(data)
-    assert keys.index("CDI mode") == keys.index("Babylex CDI estimate") + 1
-    assert keys.index("Theta-based CDI estimate") == keys.index("CDI mode") + 1
+    assert keys.index("Theta-based CDI estimate") == keys.index("Babylex CDI estimate") + 1
     assert keys.index("CDI IRT theta") == keys.index("Theta-based CDI estimate") + 1
