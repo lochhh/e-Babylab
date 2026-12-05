@@ -561,15 +561,15 @@ a full Wordbank package takes minutes.
 
 ### Setup
 
-- [ ] `docker compose -f docker-compose.dev.yml up -d`, then `exec web python manage.py migrate`.
+- [x] `docker compose -f docker-compose.dev.yml up -d`, then `exec web python manage.py migrate`.
   **Expect:** the `worker` service is running (`docker compose -f docker-compose.dev.yml ps`).
-- [ ] On a database copied from `main` that has old 14-file instruments, run `migrate`.
+- [x] On a database copied from `main` that has old 14-file instruments, run `migrate`.
   **Expect:** the old instruments are gone, and experiments that used them still exist with no instrument.
 
 ### Admin: instruments (as superuser)
 
 - [x] Open **Instruments → Add**. **Expect:** steps for the Redivis token, R script and upload. The R script link downloads `build_cdi_instrument.R`.
-- [ ] Upload a file that isn't a package (any `.zip` or `.txt`). **Expect:** form error "not a valid .cdi.zip package"; no instrument is added.
+- [x] Upload a file that isn't a package (any `.zip` or `.txt`). **Expect:** a form error: "not a valid .cdi.zip package" for a `.txt`, or the missing files for a `.zip`; no instrument is added.
 - [x] Upload the fixture with longest calibrated test 10. **Expect:** status _calibrating_. After a refresh: _ready_, method revision 1, ages 22–24, 731 words.
 - [x] Open the instrument. **Expect:**
   - the **Held-out quality** table has a grid, with rows for 10 items at each age plus "all", and a "RMSE of age-and-sex mean" column;
@@ -580,12 +580,12 @@ a full Wordbank package takes minutes.
 - [x] On the Instrument list, select a ready, unchanged instrument and run **Recalibrate**. **Expect:** warning "Skipped, nothing changed since the last calibration".
 - [x] Run `docker compose -f docker-compose.dev.yml stop worker`, then raise the longest test to 25. **Expect:** stays _calibrating_, and _Progress_ (list and instrument page) says "Queued at …, waiting for a worker." Start the worker. **Expect:** it picks the run up and the instrument becomes _ready_.
 - [x] While a full Wordbank instrument calibrates, refresh the Instrument list. **Expect:** _Progress_ counts up ("1,200 of 6,000 children simulated (updated …)"), updated about every 10 seconds. Run **Recalibrate** on it. **Expect:** warning "Still calibrating, left running", and nothing is queued.
-- [ ] Kill the worker mid-run (`docker compose -f docker-compose.dev.yml kill worker`) and wait 5 minutes. **Expect:** _Progress_ says "⚠️ The worker stopped responding at …". Start the worker and run **Recalibrate**. **Expect:** queued, then _ready_.
+- [x] Kill the worker mid-run (`docker compose -f docker-compose.dev.yml kill worker`) and wait 5 minutes. **Expect:** _Progress_ says "⚠️ The worker stopped responding at …". Start the worker and run **Recalibrate**. **Expect:** queued, then _ready_.
 - [x] Open **Instrument calibration runs** (under Background tasks on the dashboard). **Expect:**
   - one row per run, with the instrument as a link, the status and the times;
   - opening a run shows its details (a traceback if it failed);
   - there is no "Task Results" entry, and Experiments doesn't list calibration runs.
-- [ ] Log in as a staff user who has no instrument permissions. **Expect:** no Add Instrument page (403), and no Instrument calibration runs.
+- [x] Log in as a staff user who has no instrument permissions. **Expect:** no Add Instrument page (403), and no Instrument calibration runs.
 
 ### Admin: experiment setup
 
@@ -609,7 +609,7 @@ a full Wordbank package takes minutes.
   - in the admin, the participant has one answer per word, and the earlier word's is the changed one;
   - the test still ends after the set number of distinct words.
 - [x] After the last word, press Back, change an answer and submit. **Expect:** you go on to the experiment or end page again, and the CDI scores are recomputed with the changed answer.
-- [ ] Pending calibration:
+- [x] Pending calibration:
   1. stop the worker;
   2. raise the instrument's longest test to 30 and set the experiment to 30 words;
   3. run a participant. **Expect:** an empty estimate with flag `pending_calibration`;
@@ -623,14 +623,14 @@ a full Wordbank package takes minutes.
 
 - [x] Export an experiment that uses the instrument. **Expect:** the zip holds `instrument/<package>.cdi.zip`, and `experiment.json` has `instrument_package`.
 - [x] Import it on the same server. **Expect:** an "… copy" experiment that uses the same instrument; no new instrument is added.
-- [ ] Import it on a server without that instrument, as a user allowed to add instruments. **Expect:**
+- [x] Import it on a server without that instrument, as a user allowed to add instruments. **Expect:**
   - the instrument is added and calibrating, and the imported experiment uses it;
   - other experiments can only choose it once it's ready.
-- [ ] Do the same as a user without the add-instrument permission. **Expect:** the import stops with "you don't have permission to add instruments", and nothing is created.
-- [ ] Import an export whose test length is above the matched instrument's longest test. **Expect:**
+- [x] Do the same as a user without the add-instrument permission. **Expect:** the import stops with "you don't have permission to add instruments", and nothing is created.
+- [x] Import an export whose test length is above the matched instrument's longest test. **Expect:**
   - with permission: a message that the calibration is being extended;
   - without permission: a message to ask someone to extend it.
-- [ ] Import when another build of the same CDI (different Wordbank data) is on the server. **Expect:** a warning naming the other build.
+- [x] Import when another build of the same CDI (different Wordbank data) is on the server. **Expect:** a warning naming the other build.
 
 ### R script (optional; needs a Redivis token)
 
