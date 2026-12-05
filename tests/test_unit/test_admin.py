@@ -2320,28 +2320,24 @@ class TestInstrumentPackageAdmin:
         url = reverse("admin:experiments_instrument_quality", args=(instrument.pk,))
         assert f'href="{url}"' in html
 
-    def test_full_quality_page_lists_every_row_as_text(
-        self, admin_client, cdi_instrument
-    ):
-        """The full quality page shows every row as CSV text, in the browser."""
+    def test_full_quality_page_lists_every_row(self, admin_client, cdi_instrument):
+        """The full quality page is an admin page with every row, by sex too."""
         from experiments.models import InstrumentQuality
 
+        page = reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
         response = admin_client.get(
             reverse("admin:experiments_instrument_quality", args=(cdi_instrument.pk,))
         )
 
+        content = response.content.decode()
         assert response.status_code == 200
-        assert response["Content-Type"] == "text/plain; charset=utf-8"
-        assert "attachment" not in response.get("Content-Disposition", "")
-        lines = response.content.decode().splitlines()
-        assert lines[0] == (
-            "length,sex,age,children,r,rmse,age_and_sex_mean_rmse,warning"
-        )
-        assert (
-            len(lines)
-            == 1 + InstrumentQuality.objects.filter(instrument=cdi_instrument).count()
-        )
-        assert lines[1].startswith("5,all,all,")
+        assert f"<h1>Held-out quality: {cdi_instrument}</h1>" in content
+        assert f'<a href="{page}">{cdi_instrument}</a>' in content  # breadcrumb
+        rows = InstrumentQuality.objects.filter(instrument=cdi_instrument)
+        body = content.split("<tbody>")[1].split("</tbody>")[0]
+        assert body.count("<tr>") == rows.count()
+        assert "<td>5 items</td><td>all</td><td>all</td>" in body
+        assert "<td>Female</td>" in body
 
     def test_full_quality_page_needs_the_view_permission(
         self, client, user, cdi_instrument

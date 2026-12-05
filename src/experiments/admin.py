@@ -1,6 +1,5 @@
 """Admin configuration for the experiments application."""
 
-import csv
 from collections import defaultdict
 
 from django.conf import settings
@@ -9,8 +8,7 @@ from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, Validatio
 from django.db import models, transaction
 from django.db.models import F, Q
 from django.forms import BaseInlineFormSet, ModelForm, Script, Textarea
-from django.http import HttpResponse
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, render
 from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
@@ -773,11 +771,11 @@ class InstrumentAdmin(admin.ModelAdmin):
         )
         url = reverse("admin:experiments_instrument_quality", args=(obj.pk,))
         return format_html(
-            "{}<p style='margin-top: 1em'>⚠️: r below .9, or RMSE at least 80% of the"
-            " RMSE of the age-and-sex mean (guessing each child's score as the mean"
-            " score of the training children of the same age and sex), or a"
-            " calibration cell with few children.</p><p style='margin-top: 1em'>See"
-            ' also: <a href="{}">All test lengths and sexes (CSV)</a>.</p>',
+            "<p style='margin-bottom: 1em'>⚠️: r below .9, or RMSE at least 80% of"
+            " the RMSE of the age-and-sex mean (guessing each child's score as the"
+            " mean score of the training children of the same age and sex), or a"
+            " calibration cell with few children.</p>{}<p style='margin-top: 1em'>"
+            '<a href="{}">Full table: every test length, by sex</a></p>',
             sections,
             url,
         )
@@ -794,41 +792,21 @@ class InstrumentAdmin(admin.ModelAdmin):
         ]
 
     def quality_view(self, request, object_id):
-        """Show every held-out quality row as CSV text, to read in the browser."""
+        """Show every held-out quality row: each test length, by sex and pooled."""
         instrument = get_object_or_404(Instrument, pk=object_id)
         if not self.has_view_permission(request, instrument):
             raise PermissionDenied
-        response = HttpResponse(content_type="text/plain; charset=utf-8")
-        writer = csv.writer(response)
-        writer.writerow(
-            (
-                "length",
-                "sex",
-                "age",
-                "children",
-                "r",
-                "rmse",
-                "age_and_sex_mean_rmse",
-                "warning",
-            )
-        )
         rows = instrument.instrumentquality_set.order_by(
             "length", F("sex").asc(nulls_first=True), F("age").asc(nulls_first=True)
         )
-        for row in rows:
-            writer.writerow(
-                (
-                    row.length,
-                    row.sex or "all",
-                    "all" if row.age is None else row.age,
-                    row.n,
-                    "" if row.r is None else f"{row.r:.3f}",
-                    f"{row.rmse:.1f}",
-                    f"{row.age_only_rmse:.1f}",
-                    int(row.warning),
-                )
-            )
-        return response
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.opts,
+            "title": f"Held-out quality: {instrument}",
+            "instrument": instrument,
+            "rows": rows,
+        }
+        return render(request, "admin/experiments/instrument/quality.html", context)
 
     _CELL_STYLE = "border: 1px solid #ccc; padding: 2px 8px"
 

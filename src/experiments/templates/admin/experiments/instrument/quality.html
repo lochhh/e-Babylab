@@ -1,0 +1,23 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}
+<ul>
+    <li><a href="{% url 'admin:index' %}">{% trans "Home" %}</a></li>
+    <li><a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a></li>
+    <li><a href="{% url 'admin:experiments_instrument_changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a></li>
+    <li><a href="{% url 'admin:experiments_instrument_change' instrument.pk %}">{{ instrument }}</a></li>
+    <li>Held-out quality</li>
+</ul>
+{% endblock %}
+
+{% block content %}
+<p>⚠️: r below .9, or RMSE at least 80% of the RMSE of the age-and-sex mean. Rows with sex "all" pool both sexes; age "all" pools all ages.</p>
+<table class="grp-table">
+    <thead><tr><th>Test</th><th>Sex</th><th>Age</th><th>Children</th><th>r</th><th>RMSE</th><th>RMSE of age-and-sex mean</th><th></th></tr></thead>
+    <tbody>
+    {% for row in rows %}<tr><td>{{ row.length }} items</td><td>{{ row.sex|default:"all" }}</td><td>{% if row.age is None %}all{% else %}{{ row.age }} months{% endif %}</td><td>{{ row.n }}</td><td>{{ row.r|floatformat:2|default:"-" }}</td><td>{{ row.rmse|floatformat:0 }}</td><td>{{ row.age_only_rmse|floatformat:0 }}</td><td>{% if row.warning %}⚠️{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

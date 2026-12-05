@@ -53,9 +53,15 @@ Uploading a package that is already on the server shows the existing instrument 
 
 ## Calibration and quality
 
-When an instrument is added, e-Babylab runs its own adaptive test on the Wordbank children in the package and fits how the test's raw score relates to each child's full-CDI score, separately for every test length, age and sex. It also checks the result on children held out from the fit, comparing it with a baseline that ignores the test: guessing each child's score as the mean score of the training children of the same age and sex.
+When an instrument is added, e-Babylab runs its own adaptive test on the Wordbank children in the package and fits how the test's raw score relates to each child's full-CDI score, separately for every test length, age and sex. It also checks the result on children held out from the fit, comparing it with a baseline that ignores the test, the _age-and-sex mean_: guessing each child's score as the mean score of the training children of the same age and sex.
 
-The instrument page shows this check by age for 5, 10, 25, 50, 75 and 100 items (up to the longest calibrated test), one collapsible section per length whose summary gives the all-ages results and the ages with warnings. The _All test lengths and sexes (CSV)_ link below it shows every length, also by sex. For each age it gives the number of held-out children, the correlation (r) and the error (RMSE, in words) of the estimates, and the RMSE of the age-and-sex mean. Ages are marked ⚠️ when r is below .9 or the RMSE is at least 80% of the baseline's, i.e. when the test adds little over knowing the child's age and sex. The page also lists calibration cells with fewer than 20 children. When an experiment is saved, e-Babylab warns about any such ages within the experiment's age range at its test length.
+The instrument page shows this check by age for 5, 10, 25, 50, 75 and 100 items (up to the longest calibrated test), one collapsible section per length whose summary gives the all-ages results and the ages with warnings. The _Full table: every test length, by sex_ link below them shows every length, also by sex. For each age it gives the number of held-out children, the correlation (r) and the error (RMSE, in words) of the estimates, and the RMSE of the age-and-sex mean. An age is marked ⚠️ when:
+
+- r is below .9;
+- the RMSE is at least 80% of the age-and-sex mean's, i.e. the test adds little over knowing the child's age and sex; or
+- one of its calibration cells has fewer than 20 children or borrows the nearest age's calibration. These cells are listed under _Calibration cells with few children_.
+
+When an experiment is saved, e-Babylab warns about any such ages within the experiment's age range at its test length.
 
 **Test length.** An experiment can use any test length from 5 items up to the instrument's longest calibrated test (50 items unless chosen otherwise at upload). To use a longer test, increase the instrument's longest calibrated test on its page; e-Babylab recalibrates it in the background. The longest calibrated test can only be raised, not lowered: shorter tests are always calibrated, and lowering it would take lengths away from experiments that use them.
 
