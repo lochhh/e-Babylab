@@ -92,7 +92,9 @@ def test_read_package_fixture(fixture_package_bytes):
     assert len(package.words) == len(package.word_ids) == n_words
     assert package.ages == (22, 23, 24)
     assert package.max_total == 731
-    assert package.words.count("få") == 2  # repeated words are separate items
+    # repeated words are separate items, told apart by their category
+    assert "få (action_words)" in package.words
+    assert "få (helping_verbs)" in package.words
     assert package.cohort.answers.shape == (240, n_words)
     assert set(package.cohort.split) == {"train", "test"}
     norms = package.norms("all", "Female", 23)

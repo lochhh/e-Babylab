@@ -11,12 +11,12 @@ from scipy.stats import norm
 from experiments.cdi import cat
 from experiments.cdi.package import read_package
 
-_GOLDEN = json.loads(
+_REFERENCE_RUNS = json.loads(
     (
         pathlib.Path(__file__).parents[1]
         / "data"
         / "norwegian-ws-production-package"
-        / "golden_cases.json"
+        / "reference_runs.json"
     ).read_text()
 )
 
@@ -212,16 +212,16 @@ def test_calibrated_estimate_clamps(mode, alpha, beta, n_words, expected):
     )
 
 
-def test_golden_cases_match_the_method_revision():
-    """Golden cases were baselined with the current method revision."""
-    assert _GOLDEN["method_revision"] == cat.METHOD_REVISION
+def test_reference_runs_match_the_method_revision():
+    """Reference runs were recorded with the current method revision."""
+    assert _REFERENCE_RUNS["method_revision"] == cat.METHOD_REVISION
 
 
 @pytest.mark.parametrize(
-    "case", _GOLDEN["cases"], ids=lambda case: str(case["data_id"])
+    "case", _REFERENCE_RUNS["cases"], ids=lambda case: str(case["data_id"])
 )
-def test_golden_cases(package, bank, case):
-    """Golden children get the recorded items and modes."""
+def test_reference_runs(package, bank, case):
+    """Reference runs get the recorded items and modes."""
     i = list(package.cohort.data_id).index(case["data_id"])
     age, sex = int(package.cohort.age[i]), str(package.cohort.sex[i])
 

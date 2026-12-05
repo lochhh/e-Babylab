@@ -82,7 +82,7 @@ _CDI_PACKAGE = (
     pathlib.Path(__file__).parent
     / "data"
     / "norwegian-ws-production-package"
-    / "norwegian-ws-production-fixture.cdi.zip"
+    / "norwegian-ws-production-2026-11-29-fixture.cdi.zip"
 )
 
 
@@ -105,7 +105,7 @@ def cdi_instrument(
 
     with django_db_blocker.unblock():
         instrument = cdi_package.register(
-            fixture_package_bytes, "norwegian-ws-production-fixture.cdi.zip", 10
+            fixture_package_bytes, "norwegian-ws-production-2026-11-29-fixture.cdi.zip", 10
         )
         instrument.refresh_from_db()
         return instrument
