@@ -578,7 +578,6 @@ class TestExperimentForm:
             "recording_option": "NON",
             "general_onset": "0",
             "num_words": "25",
-            "assess_type": "COMP",
             "include_pause_page": True,
             "show_gaze_estimations": False,
             "typical_dev": True,
@@ -685,3 +684,206 @@ class TestImportForm:
         form = exp_forms.ImportForm(data={})
         assert not form.is_valid()
         assert "import_file" in form.errors
+
+
+@pytest.mark.django_db
+class TestExperimentFormInstrument:
+    """The instrument dropdown and the test length it allows."""
+
+    @staticmethod
+    def _choices(form):
+        return {
+            value.value: label
+            for value, label in form.fields["instrument"].choices
+            if value
+        }
+
+    def test_lists_ready_instruments_and_the_current_one(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Only ready instruments are offered, plus the one the experiment uses."""
+        from experiments.models import Instrument
+
+        ready = instrument_row_factory()
+        failed = instrument_row_factory(status=Instrument.FAILED, language="Danish")
+        calibrating = instrument_row_factory(
+            status=Instrument.CALIBRATING, language="Swedish"
+        )
+        experiment = experiment_factory()
+        experiment.instrument = calibrating
+        experiment.save()
+
+        new_choices = self._choices(exp_forms.ExperimentForm())
+        current_choices = self._choices(exp_forms.ExperimentForm(instance=experiment))
+
+        assert ready.pk in new_choices
+        assert failed.pk not in new_choices
+        assert calibrating.pk not in new_choices
+        assert {ready.pk, calibrating.pk} <= set(current_choices)
+        assert failed.pk not in current_choices
+
+    def test_labels_show_children_and_longest_test(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Labels give the Wordbank children and the longest calibrated test."""
+        instrument = instrument_row_factory(n_children=9225, max_length=50)
+
+        label = self._choices(exp_forms.ExperimentForm())[instrument.pk]
+
+        assert label == f"{instrument} · 9,225 children · up to 50 items"
+
+    def test_builds_with_the_same_label_are_told_apart(
+        self, instrument_row_factory, experiment_factory
+    ):
+        """Two builds that would share a label get their build hash in it."""
+        first = instrument_row_factory(data_hash="a" * 64, n_children=100)
+        second = instrument_row_factory(data_hash="b" * 64, n_children=100)
+        other = instrument_row_factory(data_hash="c" * 64, n_children=200)
+
+        choices = self._choices(exp_forms.ExperimentForm())
+
+        assert choices[first.pk].endswith("up to 10 items (build aaaaaaa)")
+        assert choices[second.pk].endswith("up to 10 items (build bbbbbbb)")
+        assert choices[other.pk].endswith("up to 10 items")
+
+    @pytest.mark.parametrize(
+        ("warned_length", "num_words", "marked"),
+        [(25, 25, True), (10, 25, False), (10, 10, True)],
+        ids=["warned-at-default", "warned-elsewhere", "warned-at-own-length"],
+    )
+    def test_marks_instruments_with_warnings_at_the_test_length(
+        self,
+        instrument_row_factory,
+        experiment_factory,
+        warned_length,
+        num_words,
+        marked,
+    ):
+        """Instruments with a warning at the experiment's test length get a ⚠️."""
+        from experiments.models import InstrumentQuality
+
+        instrument = instrument_row_factory(max_length=50)
+        InstrumentQuality.objects.create(
+            instrument=instrument,
+            length=warned_length,
+            age=22,
+            n=10,
+            r=0.5,
+            rmse=90,
+            age_only_rmse=100,
+            warning=True,
+        )
+        experiment = experiment_factory()
+        experiment.num_words = num_words
+        experiment.save()
+
+        label = self._choices(exp_forms.ExperimentForm(instance=experiment))[
+            instrument.pk
+        ]
+
+        assert label.startswith("⚠️ ") is marked
+        assert str(instrument) in label
+
+    @pytest.mark.parametrize(
+        ("num_words", "valid"),
+        [(4, False), (5, True), (10, True), (11, False)],
+        ids=["below-5", "5", "max-length", "above-max-length"],
+    )
+    def test_test_length_must_be_calibrated(
+        self, instrument_row_factory, num_words, valid
+    ):
+        """The test length must be within the instrument's calibrated 5..max_length."""
+        instrument = instrument_row_factory(max_length=10)
+        data = {
+            "exp_name": "Test",
+            "sharing_option": "OWN",
+            "list_selection_strategy": "LPF",
+            "recording_option": "NON",
+            "general_onset": "0",
+            "num_words": str(num_words),
+            "instrument": instrument.pk,
+            "include_pause_page": True,
+            "show_gaze_estimations": False,
+            "typical_dev": True,
+        }
+
+        form = exp_forms.ExperimentForm(data=data)
+        form.is_valid()
+
+        assert ("num_words" not in form.errors) is valid
+        if not valid:
+            assert "calibrated for 5-10 items" in str(form.errors["num_words"])
+
+
+@pytest.mark.django_db
+class TestQuestionsForCdi:
+    """An experiment with a CDI instrument needs required age and sex questions."""
+
+    @staticmethod
+    def _formset(experiment, questions):
+        from experiments.forms import QuestionInlineFormSet
+        from experiments.models import Question
+
+        formset_class = django_forms.inlineformset_factory(
+            exp_models.Experiment,
+            Question,
+            formset=QuestionInlineFormSet,
+            fields=["text", "question_type", "required", "choices"],
+            extra=0,
+            can_delete=True,
+        )
+        data = {
+            "question_set-TOTAL_FORMS": str(len(questions)),
+            "question_set-INITIAL_FORMS": "0",
+        }
+        for i, (question_type, required, deleted) in enumerate(questions):
+            data[f"question_set-{i}-text"] = question_type
+            data[f"question_set-{i}-question_type"] = question_type
+            data[f"question_set-{i}-choices"] = (
+                "16, 36" if question_type == "age" else "Female, Male"
+            )
+            if required:
+                data[f"question_set-{i}-required"] = "on"
+            if deleted:
+                data[f"question_set-{i}-DELETE"] = "on"
+        return formset_class(data=data, instance=experiment)
+
+    @pytest.mark.parametrize(
+        ("with_instrument", "questions", "valid"),
+        [
+            (True, [("age", True, False), ("sex", True, False)], True),
+            (True, [("age", True, False)], False),
+            (True, [("age", True, False), ("sex", False, False)], False),
+            (True, [("age", True, False), ("sex", True, True)], False),
+            (True, [], False),
+            (False, [], True),
+        ],
+        ids=[
+            "age-and-sex",
+            "no-sex",
+            "sex-optional",
+            "sex-deleted",
+            "no-questions",
+            "no-instrument",
+        ],
+    )
+    def test_cdi_needs_required_age_and_sex(
+        self,
+        experiment_factory,
+        instrument_row_factory,
+        with_instrument,
+        questions,
+        valid,
+    ):
+        """Without both questions, CDI estimates can't be computed, so saving fails."""
+        experiment = experiment_factory()
+        if with_instrument:
+            experiment.instrument = instrument_row_factory()
+
+        formset = self._formset(experiment, questions)
+
+        assert formset.is_valid() is valid
+        if not valid:
+            assert "required age and a required sex question" in str(
+                formset.non_form_errors()
+            )

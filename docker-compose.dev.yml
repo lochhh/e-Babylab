@@ -35,7 +35,28 @@ services:
       - DJANGO_ENV=dev
       - DJANGO_SETTINGS_MODULE=config.settings
       - COVERAGE_RCFILE=/etc/pyproject.toml
-      - PYTEST_ADDOPTS=--cov=experiments --cov=config --cov-report=term-missing
+      - PYTEST_ADDOPTS=--cov=experiments --cov=config --cov=background_tasks --cov-report=term-missing
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+    restart: always
+  worker:
+    # Runs background tasks (CDI calibration); reloads on code changes in DEBUG.
+    image: ipl:latest
+    volumes:
+      - ./src:/usr/src/app
+      - ./media:/usr/src/app/media
+    depends_on:
+      - db
+      - web
+    command: "sh -c './wait-for-it.sh db:5432 -- python manage.py db_worker'"
+    # db_worker finishes its current task on SIGTERM; give a calibration time to end.
+    stop_grace_period: 30m
+    env_file: ./.env
+    environment:
+      - DJANGO_ENV=dev
+      - DJANGO_SETTINGS_MODULE=config.settings
     logging:
       driver: "json-file"
       options:

@@ -198,14 +198,20 @@ class Reporter:
                     answer_base, subject.created.date()
                 )
 
-            subject_data["CDI estimate"] = subject.cdi_estimate
-            subject_data["CDI instrument"] = (
-                subject.experiment.instrument.instr_name
-                if subject.experiment.instrument
-                else ""
-            )
-            for cdi_result in CdiResult.objects.filter(subject=subject.id):
-                subject_data[cdi_result.given_label] = cdi_result.response
+            subject_data["Babylex CDI estimate"] = subject.cdi_estimate
+            subject_data["Theta-based CDI estimate"] = subject.cdi_theta_estimate
+            subject_data["CDI IRT theta"] = subject.cdi_irt_theta
+            subject_data["CDI flags"] = subject.cdi_flags
+            instrument = subject.experiment.instrument
+            subject_data["CDI instrument"] = str(instrument) if instrument else ""
+            # "word [item id]": items can share a word, so the id tells them apart
+            for cdi_result in CdiResult.objects.filter(subject=subject.id).order_by(
+                "id"
+            ):
+                key = cdi_result.given_label
+                if cdi_result.word_id is not None:
+                    key = f"{key} [{cdi_result.word_id}]"
+                subject_data[key] = cdi_result.response
         except ObjectDoesNotExist as e:
             logger.exception("Object does not exist: " + str(e))
             raise

@@ -268,29 +268,39 @@ class TestExportToZip:
         assert any(f"_{visual.original_filename}" in n for n in names)
 
     @pytest.mark.django_db
-    def test_export_includes_instrument(self, experiment_factory, instrument_factory):
-        """Instrument is serialized and all 14 CSV files are bundled."""
-        instr = instrument_factory()
+    def test_export_no_instrument(self, experiment_factory):
+        """Experiment without CDI instrument → no instrument package."""
         exp = experiment_factory()
-        exp.instrument = instr
+        _, data = _parse_zip(export_to_zip(exp.pk))
+        assert "instrument_package" not in data
+        assert "instrument" not in data
+
+    @pytest.mark.django_db
+    def test_export_includes_the_instrument_package(
+        self, experiment_factory, cdi_instrument
+    ):
+        """The instrument's .cdi.zip is bundled with its identity and max_length."""
+        exp = experiment_factory()
+        exp.instrument = cdi_instrument
         exp.save()
 
         zf, data = _parse_zip(export_to_zip(exp.pk))
-        names = zf.namelist()
+        info = data["instrument_package"]
+        bundled = zf.read(info["zip_path"])
         zf.close()
 
-        assert "instrument" in data
-        assert data["instrument"][0]["fields"]["instr_name"] == instr.instr_name
-        # All 14 CSV filer files should appear in media_files and as ZIP entries
-        assert len(data["media_files"]) == 14
-        assert sum(1 for n in names if n.startswith("media/")) == 14
-
-    @pytest.mark.django_db
-    def test_export_no_instrument(self, experiment_factory):
-        """Experiment without CDI instrument → no 'instrument' key."""
-        exp = experiment_factory()
-        _, data = _parse_zip(export_to_zip(exp.pk))
+        with cdi_instrument.package.open("rb") as f:
+            assert bundled == f.read()
+        assert info["max_length"] == cdi_instrument.max_length
+        assert info["identity"] == [
+            "Norwegian",
+            "WS",
+            "production",
+            cdi_instrument.data_hash,
+            "1",
+        ]
         assert "instrument" not in data
+        assert data["media_files"] == {}
 
     @pytest.mark.django_db
     def test_export_loading_image(self, experiment_factory, filer_file_factory):
@@ -599,95 +609,6 @@ class TestImportFromZip:
         assert count_after_first == count_after_second == 1
 
     @pytest.mark.django_db
-    def test_import_creates_instrument_when_missing(
-        self, experiment_factory, instrument_factory, mock_request
-    ):
-        """Missing instrument is created with correct name and CSV filer files."""
-        instr = instrument_factory(instr_name="new-instr")
-        exp = experiment_factory(exp_name="WithInstr")
-        exp.instrument = instr
-        exp.save()
-
-        zip_bytes = export_to_zip(exp.pk)
-        # Collect instrument file PKs, then delete instrument AND its files
-        # to simulate cross-database import where old filer PKs don't exist.
-        instr_file_pks = [
-            getattr(instr, f"{f}_id")
-            for f in Instrument._CSV_FILE_FIELDS
-            if getattr(instr, f"{f}_id") is not None
-        ]
-        Instrument.objects.filter(instr_name="new-instr").delete()
-        FilerFile.objects.filter(pk__in=instr_file_pks).delete()
-
-        import_from_zip(mock_request, zip_bytes)
-
-        assert Instrument.objects.filter(instr_name="new-instr").exists()
-        recreated = Instrument.objects.get(instr_name="new-instr")
-        instruments_root = Folder.objects.get(name="instruments", parent=None)
-        instr_folder = Folder.objects.get(name="new-instr", parent=instruments_root)
-        assert instr_folder.owner == mock_request.user
-        for field in Instrument._CSV_FILE_FIELDS:
-            filer_file = getattr(recreated, field)
-            assert filer_file is not None
-            assert filer_file.folder == instr_folder
-            assert filer_file.owner == mock_request.user
-
-    @pytest.mark.django_db
-    def test_import_instrument_files_not_in_experiments_folder(
-        self, experiment_factory, instrument_factory, mock_request
-    ):
-        """Instrument CSV files are stored under instruments/, not experiments/."""
-        instr = instrument_factory(instr_name="folder-check")
-        exp = experiment_factory(exp_name="FolderCheck")
-        exp.instrument = instr
-        exp.save()
-
-        zip_bytes = export_to_zip(exp.pk)
-        instr_file_pks = [
-            getattr(instr, f"{f}_id")
-            for f in Instrument._CSV_FILE_FIELDS
-            if getattr(instr, f"{f}_id") is not None
-        ]
-        Instrument.objects.filter(instr_name="folder-check").delete()
-        FilerFile.objects.filter(pk__in=instr_file_pks).delete()
-
-        import_from_zip(mock_request, zip_bytes)
-
-        # No CSV files should land under experiments/
-        exp_files = FilerFile.objects.filter(
-            folder__parent=self.experiments_root
-        ) | FilerFile.objects.filter(folder=self.experiments_root)
-        csv_filenames = {f.original_filename for f in exp_files}
-        for field in Instrument._CSV_FILE_FIELDS:
-            recreated = Instrument.objects.get(instr_name="folder-check")
-            filer_file = getattr(recreated, field)
-            assert filer_file.original_filename not in csv_filenames
-
-    @pytest.mark.django_db
-    def test_import_reuses_existing_instrument(
-        self, experiment_factory, instrument_factory, mock_request
-    ):
-        """Existing instrument with same name is reused — no duplicate created."""
-        instr = instrument_factory(instr_name="reuse-instr")
-        exp = experiment_factory(exp_name="ReuseInstr")
-        exp.instrument = instr
-        exp.save()
-
-        zip_bytes = export_to_zip(exp.pk)
-        before_count = Instrument.objects.filter(instr_name="reuse-instr").count()
-
-        import_from_zip(mock_request, zip_bytes)
-
-        assert (
-            Instrument.objects.filter(instr_name="reuse-instr").count() == before_count
-        )
-        imported_exp = Experiment.objects.filter(
-            user=mock_request.user, exp_name="ReuseInstr copy"
-        ).first()
-        assert imported_exp is not None
-        assert imported_exp.instrument == instr
-
-    @pytest.mark.django_db
     def test_import_null_media_fields(self, experiment_factory, mock_request):
         """ZIP with empty media_files imports successfully with null media fields."""
         exp = experiment_factory(exp_name="NullMedia")
@@ -823,3 +744,123 @@ class TestImportFromZip:
             blockitem__outerblockitem__listitem__experiment__exp_name="OldFlags copy"
         )
         assert copy.trial_type == expected
+
+
+@pytest.mark.django_db
+class TestImportInstrumentPackage:
+    """Importing experiments that use a CDI instrument."""
+
+    @staticmethod
+    def _request(name, can_add_instruments):
+        from django.contrib.auth.models import Permission
+
+        user = User.objects.create_user(username=name, password="pass")
+        if can_add_instruments:
+            user.user_permissions.add(Permission.objects.get(codename="add_instrument"))
+        return MockRequest(user=User.objects.get(pk=user.pk))
+
+    @staticmethod
+    def _export_with(experiment_factory, instrument, name):
+        exp = experiment_factory(exp_name=name)
+        exp.instrument = instrument
+        exp.num_words = instrument.max_length
+        exp.save()
+        return export_to_zip(exp.pk)
+
+    @staticmethod
+    def _imported(name):
+        return Experiment.objects.get(exp_name=f"{name} copy")
+
+    def test_registered_instrument_is_reused(self, experiment_factory, cdi_instrument):
+        """An instrument already on this server is linked, not added again."""
+        zip_bytes = self._export_with(experiment_factory, cdi_instrument, "Reuse")
+        before = Instrument.objects.count()
+
+        warnings = import_from_zip(self._request("u1", False), zip_bytes)
+
+        assert warnings == []
+        assert Instrument.objects.count() == before
+        assert self._imported("Reuse").instrument == cdi_instrument
+
+    def test_missing_instrument_is_registered(
+        self, experiment_factory, package_variant, cdi_instrument
+    ):
+        """A build not on this server is registered from the bundled package.
+
+        Other builds of the same instrument on the server are pointed out.
+        """
+        from experiments.cdi import package as cdi_package
+
+        source = cdi_package.register(package_variant("import"), "src.cdi.zip", 5)
+        zip_bytes = self._export_with(experiment_factory, source, "Fresh")
+        Experiment.objects.filter(instrument=source).update(instrument=None)
+        source.delete()
+
+        warnings = import_from_zip(self._request("u2", True), zip_bytes)
+
+        instrument = self._imported("Fresh").instrument
+        assert warnings == [
+            f"Another build of this CDI is already on this server: {cdi_instrument}"
+            " (script version 1). This experiment uses the build it was exported"
+            f" with: {instrument} (script version import)."
+        ]
+        assert instrument.script_version == "import"
+        assert instrument.max_length == 5
+        assert instrument.status == Instrument.READY
+
+    def test_missing_instrument_needs_the_add_permission(
+        self, experiment_factory, package_variant
+    ):
+        """Without permission to add instruments, the import stops with a reason."""
+        from experiments.cdi import package as cdi_package
+
+        source = cdi_package.register(package_variant("no-perm"), "src.cdi.zip", 5)
+        zip_bytes = self._export_with(experiment_factory, source, "NoPerm")
+        Experiment.objects.filter(instrument=source).update(instrument=None)
+        source.delete()
+
+        with pytest.raises(ValueError, match="permission to add instruments"):
+            import_from_zip(self._request("u3", False), zip_bytes)
+
+        assert not Experiment.objects.filter(exp_name="NoPerm copy").exists()
+
+    def test_corrupt_bundled_package_stops_the_import(
+        self, experiment_factory, cdi_instrument
+    ):
+        """A bundled package that fails validation stops the import with the reason."""
+        zf, data = _parse_zip(
+            self._export_with(experiment_factory, cdi_instrument, "Corrupt")
+        )
+        zf.close()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as out:
+            out.writestr("experiment.json", json.dumps(data))
+            out.writestr(data["instrument_package"]["zip_path"], b"not a package")
+
+        with pytest.raises(ValueError, match="bundled CDI instrument can't be used"):
+            import_from_zip(self._request("u5", True), buf.getvalue())
+
+    @pytest.mark.parametrize("can_add", [True, False], ids=["extends", "warns"])
+    def test_longer_test_than_the_matched_instrument_is_calibrated_for(
+        self, experiment_factory, cdi_instrument, can_add
+    ):
+        """A matched build calibrated for fewer items is extended, or the user told."""
+        exp = experiment_factory(exp_name="Longer")
+        exp.instrument = cdi_instrument
+        exp.num_words = 12
+        exp.save()
+        zip_bytes = export_to_zip(exp.pk)
+
+        warnings = import_from_zip(self._request(f"u6{can_add}", can_add), zip_bytes)
+
+        cdi_instrument.refresh_from_db()
+        assert len(warnings) == 1
+        assert "calibrated for up to 10 items" in warnings[0]
+        assert "uses 12" in warnings[0]
+        if can_add:
+            assert "being extended" in warnings[0]
+            assert cdi_instrument.max_length == 12
+            assert cdi_instrument.status == Instrument.READY
+        else:
+            assert "extend it on the instrument page" in warnings[0]
+            assert cdi_instrument.max_length == 10

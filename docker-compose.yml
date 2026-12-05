@@ -57,6 +57,26 @@ services:
       options:
         max-size: "5m"
     restart: always
+  worker:
+    # Runs background tasks (CDI calibration). Migrations are left to the web service.
+    image: ghcr.io/lochhh/e-babylab:${IMAGE_TAG:-latest}
+    entrypoint: ["./wait-for-it.sh", "db:5432", "--timeout=30", "--strict", "--"]
+    command: ["python", "manage.py", "db_worker"]
+    # db_worker finishes its current task on SIGTERM; give a calibration time to end.
+    stop_grace_period: 30m
+    depends_on:
+      - db
+      - web
+    volumes:
+      - ./media:/usr/src/app/media
+    env_file: ./.env
+    environment:
+      - DJANGO_ENV=prod
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+    restart: always
 
 volumes:
   static_volume:

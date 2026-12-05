@@ -7,10 +7,18 @@ from django.db import models, transaction
 from django.db.models import Q
 from django.forms import BaseInlineFormSet, ModelForm, Script, Textarea
 from django.urls import reverse
-from django.utils.html import format_html
+from django.utils import timezone
+from django.utils.html import format_html, format_html_join
 
+from .cdi import calibration
+from .cdi import package as cdi_package
 from .flowchart import list_flowchart
-from .forms import ExperimentForm, QuestionInlineFormSet
+from .forms import (
+    ExperimentForm,
+    InstrumentChangeForm,
+    InstrumentUploadForm,
+    QuestionInlineFormSet,
+)
 from .models import (
     AnswerInteger,
     AnswerRadio,
@@ -91,10 +99,14 @@ CDI_HELP_TEXT = " ".join(
         ' (configured in the "Demographic information" section). <br />',
         '- Use the "age" type to define the allowed age range (in months).'
         " This will appear on the participant form as a Date field with an"
-        " automatic check that ensures the participant falls within the"
-        " age range of the instrument. <br />",
+        " automatic check that ensures the participant falls within that"
+        " range. Ages outside the instrument's norms are scored with the"
+        " nearest age, however far, and flagged, so keep the range within the"
+        " instrument's ages (shown on the instrument page). <br />",
         '- Use the "sex" type for the sex field. The first option must'
         ' represent "female" and the second option must represent "male". <br />',
+        "- ⚠️ marks instruments with quality warnings at this test length."
+        " See the instrument page for details. <br />",
     ]
 )
 
@@ -121,9 +133,17 @@ CALIBRATION_HELP_TEXT = " ".join(
 )
 
 INSTRUMENT_HELP_TEXT = format_html(
-    "<p>To generate the required .csv files, download and run this"
-    ' <a href="{url_rscript}">R script</a>.',
-    url_rscript="/static/experiments/generateInstrumentFiles.r",
+    "<p>To add an instrument:</p><ol>"
+    '<li>Sign up for a free <a href="https://redivis.com">Redivis</a> account and get'
+    ' an API token (required by <a href="https://langcog.github.io/wordbankr/">'
+    "wordbankr</a>) with data read scopes (data.metadata and data). Set it as"
+    " REDIVIS_API_TOKEN.</li>"
+    '<li>Download and run this <a href="{url_rscript}">R script</a> with the'
+    " language, form and measure. It writes a .cdi.zip package.</li>"
+    "<li>Upload the package here.</li>"
+    '<li>Wait for the status to show "ready" (calibration takes a few minutes).</li>'
+    "</ol>",
+    url_rscript="/static/experiments/build_cdi_instrument.R",
 )
 
 
@@ -609,7 +629,223 @@ class ConsentQuestionInline(admin.StackedInline):
 
 
 class InstrumentAdmin(admin.ModelAdmin):
-    """Admin for CDI instrument definitions."""
+    """Admin for CDI instruments: upload a package, see its quality, recalibrate."""
+
+    list_display = (
+        "__str__",
+        "status",
+        "calibration_progress",
+        "n_children",
+        "max_length",
+        "method_revision",
+        "created_on",
+    )
+    actions = ("recalibrate",)
+    QUALITY_LENGTHS = (10, 25, 50)
+    DETAILS = (
+        "status",
+        "calibration_progress",
+        "error",
+        "created_on",
+        "language",
+        "form",
+        "measure",
+        "n_words",
+        "age_min",
+        "age_max",
+        "wordbank_retrieved",
+        "n_children",
+        "script_version",
+        "data_hash",
+        "method_revision",
+        "package",
+    )
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        """Upload a package when adding; only extend max_length when changing."""
+        kwargs["form"] = InstrumentChangeForm if obj else InstrumentUploadForm
+        return super().get_form(request, obj, change, **kwargs)
+
+    def get_fieldsets(self, request, obj=None):
+        """Show the upload fields, or the package details, quality and max_length."""
+        if obj is None:
+            return [(None, {"fields": ("package_file", "max_length")})]
+        return [
+            (None, {"fields": (*self.DETAILS, "max_length")}),
+            ("Quality", {"fields": ("quality_table", "flagged_cells")}),
+        ]
+
+    def get_readonly_fields(self, request, obj=None):
+        """Everything but max_length is fixed by the package."""
+        if obj is None:
+            return ()
+        return (*self.DETAILS, "quality_table", "flagged_cells")
+
+    def save_model(self, request, obj, form, change):
+        """Register an uploaded package, or recalibrate after raising max_length."""
+        if not change:
+            cdi_package.register(
+                form.package_bytes,
+                form.cleaned_data["package_file"].name,
+                form.cleaned_data["max_length"],
+                instrument=obj,
+            )
+            return
+        if "max_length" in form.changed_data:
+            obj.save()
+            calibration.queue_calibration(obj)
+            return
+        obj.save()
+
+    @admin.display(description="Held-out quality")
+    def quality_table(self, obj):
+        """Accuracy on held-out children by test length and age, sexes pooled."""
+        lengths = sorted(
+            {
+                n
+                for n in (*self.QUALITY_LENGTHS, obj.max_length)
+                if n and n <= obj.max_length
+            }
+        )
+        rows = obj.instrumentquality_set.filter(
+            length__in=lengths, sex__isnull=True
+        ).order_by("length", "age")
+        if not rows:
+            return "Not calibrated yet."
+
+        def cell(row):
+            r = "-" if row.r is None else f"{row.r:.2f}"
+            return (
+                f"{row.length} items",
+                "all" if row.age is None else f"{row.age} months",
+                row.n,
+                r,
+                f"{row.rmse:.0f}",
+                f"{row.age_only_rmse:.0f}",
+                "⚠️" if row.warning else "",
+            )
+
+        return format_html(
+            "{}<p>⚠️: r below .9, or RMSE at least 80% of the RMSE of the"
+            " age-and-sex mean (guessing each child's score as the mean score of the"
+            " training children of the same age and sex).</p>",
+            self._table(
+                (
+                    "Test",
+                    "Age",
+                    "Children",
+                    "r",
+                    "RMSE",
+                    "RMSE of age-and-sex mean",
+                    "",
+                ),
+                (cell(r) for r in rows),
+            ),
+        )
+
+    _CELL_STYLE = "border: 1px solid #ccc; padding: 2px 8px"
+
+    @classmethod
+    def _table(cls, headers, rows):
+        """Render a bordered table of plain values."""
+
+        def cells(tag, values):
+            return format_html_join(
+                "",
+                "<{} style='{}'>{}</{}>",
+                ((tag, cls._CELL_STYLE, v, tag) for v in values),
+            )
+
+        return format_html(
+            "<table style='border-collapse: collapse'><thead><tr>{}</tr></thead>"
+            "<tbody>{}</tbody></table>",
+            cells("th", headers),
+            format_html_join("", "<tr>{}</tr>", ((cells("td", r),) for r in rows)),
+        )
+
+    @admin.display(description="Calibration cells with few children")
+    def flagged_cells(self, obj):
+        """List cells fitted on fewer than 20 children, or borrowed from another age."""
+        cells = obj.instrumentcalibration_set.exclude(flags="").order_by(
+            "length", "sex", "age"
+        )
+        if not cells:
+            return "None."
+        return self._table(
+            ("Test", "Sex", "Age", "Children", "Flags"),
+            (
+                (
+                    f"{c.length} items",
+                    c.sex,
+                    f"{c.age} months",
+                    c.n,
+                    c.flags.replace(",", ", "),
+                )
+                for c in cells
+            ),
+        )
+
+    @admin.display(description="Progress")
+    def calibration_progress(self, obj):
+        """While calibrating: waiting for a worker, progress, or a stopped worker."""
+        if obj.status != Instrument.CALIBRATING:
+            return ""
+
+        def at(moment):
+            return f"{timezone.localtime(moment):%Y-%m-%d %H:%M}"
+
+        beat = obj.calibration_heartbeat
+        if beat is None:
+            queued = obj.calibration_queued
+            since = f" at {at(queued)}" if queued else ""
+            return f"Queued{since}, waiting for a worker."
+        if obj.worker_stopped():
+            return (
+                f"⚠️ The worker stopped responding at {at(beat)}. Check that the"
+                " worker is running, then use Recalibrate."
+            )
+        if not obj.calibration_total:
+            return f"Starting (updated {at(beat)})."
+        return (
+            f"{obj.calibration_done:,} of {obj.calibration_total:,} children"
+            f" simulated (updated {at(beat)})."
+        )
+
+    @admin.action(description="Recalibrate selected instruments")
+    def recalibrate(self, request, queryset):
+        """Queue calibration where something has changed; skip the rest.
+
+        A calibration whose worker stopped, or that is still waiting for a worker, is
+        restarted; one a worker is running is left alone.
+        """
+        queued, running, skipped = [], [], []
+        for instrument in queryset:
+            waiting = (
+                instrument.status == Instrument.CALIBRATING
+                and instrument.calibration_heartbeat is None
+            )
+            if instrument.needs_calibration() or waiting:
+                calibration.queue_calibration(instrument)
+                queued.append(str(instrument))
+            elif instrument.status == Instrument.CALIBRATING:
+                running.append(str(instrument))
+            else:
+                skipped.append(str(instrument))
+        if queued:
+            self.message_user(request, f"Recalibration queued: {', '.join(queued)}.")
+        if running:
+            self.message_user(
+                request,
+                f"Still calibrating, left running: {', '.join(running)}.",
+                messages.WARNING,
+            )
+        if skipped:
+            self.message_user(
+                request,
+                f"Skipped, nothing changed since the last calibration: "
+                f"{', '.join(skipped)}.",
+                messages.WARNING,
+            )
 
     def render_change_form(self, request, context, *args, **kwargs):
         """Inject instrument help text into the change form context."""
@@ -677,7 +913,6 @@ class ExperimentAdmin(
                 "classes": ("grp-collapse grp-closed",),
                 "fields": (
                     "instrument",
-                    "assess_type",
                     "num_words",
                     "typical_dev",
                 ),
@@ -697,6 +932,15 @@ class ExperimentAdmin(
         js = (
             Script("experiments/js/admin/recording-option-confirm.js", type="module"),
         )
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        """Link to the instrument, but manage instruments on their own page."""
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if db_field.name == "instrument":
+            field.widget.can_add_related = False
+            field.widget.can_change_related = False
+            field.widget.can_delete_related = False
+        return field
 
     @staticmethod
     def _experiment_trials(experiment):
@@ -906,6 +1150,9 @@ class SubjectDataAdmin(
         "resolution_w",
         "resolution_h",
         "cdi_estimate",
+        "cdi_theta_estimate",
+        "cdi_irt_theta",
+        "cdi_flags",
     )
     ordering = (
         "experiment",

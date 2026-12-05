@@ -27,6 +27,10 @@ The remaining videos demonstrate more advanced usage of e-Babylab, including:
 
 ## Setting up a Short-Form MacArthur-Bates CDI Experiment
 
+:::{note}
+This video shows the earlier way of adding an instrument, with 14 data files. Instruments are now a single package file; see [Instrument Administration](instrument-administration.md).
+:::
+
 :::{youtube} -bTsAWzcnZ4
 :align: center
 :::

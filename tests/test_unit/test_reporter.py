@@ -236,7 +236,7 @@ def test_create_subject_worksheet(
     assert "Experiment Name" in df.data
     assert "Participant UUID" in df.data
     # CDI keys are always present even when no CdiResult objects exist
-    assert "CDI estimate" in df.data
+    assert "Babylex CDI estimate" in df.data
     # consent question key uses 1-based position prefix
     assert "1. Agree?" in df.data
     # age answer key uses 1-based position prefix
@@ -944,3 +944,47 @@ def test_pause_row_sharing_trial_number_keeps_unique(
     qs, unique = rep._get_trial_results(sd)
     assert unique is True
     assert pause in qs
+
+
+@pytest.mark.django_db
+def test_subject_worksheet_reports_the_cdi_scoring(
+    monkeypatch, tmp_path, cdi_subject_factory
+):
+    """The participant sheet names the instrument and lists scores, flags and answers.
+
+    Answer columns read "word [item id]", so items that share a word stay apart;
+    answers recorded without an item id keep the word alone.
+    """
+    from experiments.models import CdiResult
+
+    subject = cdi_subject_factory(answers=[(0, True), (1, False)])
+    subject.cdi_estimate = 120.5
+    subject.cdi_irt_theta, subject.cdi_theta_estimate = -0.25, 131.2
+    subject.cdi_flags = "nearest_age"
+    subject.save()
+    CdiResult.objects.create(
+        subject=subject, given_label="mamma", word_id=11, response=True
+    )
+    CdiResult.objects.create(
+        subject=subject, given_label="mamma", word_id=12, response=False
+    )
+    CdiResult.objects.create(subject=subject, given_label="old", response=True)
+
+    rep = make_reporter(monkeypatch, tmp_path, subject.experiment)
+    data = rep.create_subject_worksheet(subject).data
+
+    assert data["CDI instrument"] == str(subject.experiment.instrument)
+    assert data["Babylex CDI estimate"] == 120.5
+    assert "CDI mode" not in data
+    assert data["Theta-based CDI estimate"] == 131.2
+    assert data["CDI IRT theta"] == -0.25
+    assert data["CDI flags"] == "nearest_age"
+    assert data["mamma [11]"] is True
+    assert data["mamma [12]"] is False
+    assert data["old"] is True
+    assert "mamma" not in data
+    keys = list(data)
+    assert (
+        keys.index("Theta-based CDI estimate") == keys.index("Babylex CDI estimate") + 1
+    )
+    assert keys.index("CDI IRT theta") == keys.index("Theta-based CDI estimate") + 1

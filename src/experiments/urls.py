@@ -3,8 +3,9 @@
 from django.contrib import admin
 from django.urls import re_path
 
-from . import cdi, views, webcam
+from . import views, webcam
 from .captcha import altcha_challenge_view
+from .cdi import run as cdi
 
 app_name = "experiments"
 

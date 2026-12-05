@@ -2148,3 +2148,403 @@ class TestRecordingOptionChange:
 def test_eye_off_text(counts, text):
     """Plurals are correct and zero parts are omitted."""
     assert eye_off_text(*counts, past=True) == text
+
+
+def test_subject_data_admin_shows_cdi_scoring(subject_data_admin):
+    """The participant page shows the CDI estimate with its other scores and flags."""
+    fields = list(subject_data_admin.readonly_fields)
+    start = fields.index("cdi_estimate")
+
+    assert fields[start : start + 4] == [
+        "cdi_estimate",
+        "cdi_theta_estimate",
+        "cdi_irt_theta",
+        "cdi_flags",
+    ]
+
+
+class TestInstrumentPackageAdmin:
+    """Uploading packages, the instrument page and the Recalibrate action."""
+
+    @staticmethod
+    def _upload(client, data, max_length=5):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        return client.post(
+            reverse("admin:experiments_instrument_add"),
+            {
+                "package_file": SimpleUploadedFile("upload.cdi.zip", data),
+                "max_length": max_length,
+            },
+        )
+
+    def test_upload_registers_and_calibrates(self, admin_client, package_variant):
+        """Uploading a new build registers it and calibrates it (inline in tests)."""
+        response = self._upload(admin_client, package_variant("admin-upload"))
+
+        assert response.status_code == 302
+        instrument = Instrument.objects.get(script_version="admin-upload")
+        assert instrument.status == Instrument.READY
+        assert instrument.max_length == 5
+        assert instrument.instrumentcalibration_set.count() == 1 * 2 * 3
+
+    def test_upload_of_a_registered_build_links_to_it(
+        self, admin_client, cdi_instrument, fixture_package_bytes
+    ):
+        """A registered build isn't added again; the error links to it."""
+        before = Instrument.objects.count()
+
+        response = self._upload(admin_client, fixture_package_bytes)
+
+        assert response.status_code == 200
+        change_url = reverse(
+            "admin:experiments_instrument_change", args=(cdi_instrument.pk,)
+        )
+        assert change_url in response.content.decode()
+        assert Instrument.objects.count() == before
+
+    def test_upload_of_an_invalid_package_lists_the_problem(self, admin_client):
+        """A file that isn't a package is rejected with the reason."""
+        response = self._upload(admin_client, b"not a zip")
+
+        assert response.status_code == 200
+        assert "not a valid .cdi.zip package" in response.content.decode()
+
+    def test_instrument_list_and_page_show_the_date_created(
+        self, admin_client, cdi_instrument
+    ):
+        """The Instrument list and page show the date each instrument was created."""
+        created = f"{timezone.localtime(cdi_instrument.created_on):%Y}"
+        listing = admin_client.get(
+            reverse("admin:experiments_instrument_changelist")
+        ).content.decode()
+        page = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+        ).content.decode()
+
+        assert "column-created_on" in listing
+        assert "Date created" in page and created in page
+
+    def test_add_page_explains_why_a_redivis_token_is_needed(self, admin_client):
+        """The add page links wordbankr, which reads Wordbank from Redivis."""
+        content = admin_client.get(
+            reverse("admin:experiments_instrument_add")
+        ).content.decode()
+
+        assert 'href="https://langcog.github.io/wordbankr/"' in content
+        assert "REDIVIS_API_TOKEN" in content
+
+    def test_adding_needs_the_add_permission(self, client, user):
+        """Instruments are public, so only users allowed to add them can upload."""
+        from django.contrib.auth.models import Permission
+
+        user.is_staff = True
+        user.save()
+        user.user_permissions.add(Permission.objects.get(codename="change_instrument"))
+        client.force_login(user)
+
+        response = client.get(reverse("admin:experiments_instrument_add"))
+
+        assert response.status_code == 403
+
+    def test_instrument_page_shows_quality_and_status(
+        self, admin_client, cdi_instrument
+    ):
+        """The instrument page shows its status and held-out quality by age."""
+        response = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+        )
+
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert "ready" in content
+        assert "RMSE of age-and-sex mean" in content
+        assert "border: 1px solid" in content
+        assert "10 items" in content
+
+    @pytest.mark.parametrize(
+        ("max_length", "message"),
+        [(6, "can't be lowered"), (800, "at most 731")],
+        ids=["lower", "above-n-words"],
+    )
+    def test_max_length_limits(self, admin_client, cdi_instrument, max_length, message):
+        """The longest calibrated test can only grow, up to the number of words."""
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,)),
+            {"max_length": max_length},
+        )
+
+        assert response.status_code == 200
+        assert message in response.content.decode()
+
+    def test_raising_max_length_recalibrates(self, admin_client, package_variant):
+        """A longer max length re-runs the calibration up to that length."""
+        self._upload(admin_client, package_variant("extend"))
+        instrument = Instrument.objects.get(script_version="extend")
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,)),
+            {"max_length": 6},
+        )
+
+        assert response.status_code == 302
+        instrument.refresh_from_db()
+        assert instrument.max_length == 6
+        assert instrument.status == Instrument.READY
+        assert set(
+            instrument.instrumentcalibration_set.values_list("length", flat=True)
+        ) == {5, 6}
+
+    @pytest.mark.parametrize(
+        ("status", "revision", "heartbeat_minutes_ago", "queued", "text"),
+        [
+            ("ready", None, None, True, "queued"),
+            ("failed", 1, None, True, "queued"),
+            ("ready", 0, None, True, "queued"),
+            ("ready", 1, None, False, "nothing changed"),
+            ("calibrating", 0, 10, True, "queued"),
+            ("calibrating", 0, None, True, "queued"),
+            ("calibrating", 0, 1, False, "Still calibrating"),
+        ],
+        ids=[
+            "never",
+            "failed",
+            "older-revision",
+            "nothing-changed",
+            "worker-stopped",
+            "waiting-for-a-worker",
+            "running",
+        ],
+    )
+    def test_recalibrate_action(
+        self,
+        admin_client,
+        instrument_row_factory,
+        monkeypatch,
+        status,
+        revision,
+        heartbeat_minutes_ago,
+        queued,
+        text,
+    ):
+        """Recalibrate only queues instruments where something has changed.
+
+        A calibration is restarted if its worker stopped or it's still waiting for
+        one, but not while a worker is running it.
+        """
+        import datetime
+        from types import SimpleNamespace
+
+        from django.utils import timezone
+
+        from experiments.cdi import calibration
+
+        heartbeat = (
+            None
+            if heartbeat_minutes_ago is None
+            else timezone.now() - datetime.timedelta(minutes=heartbeat_minutes_ago)
+        )
+        instrument = instrument_row_factory(
+            status=status, method_revision=revision, calibration_heartbeat=heartbeat
+        )
+        enqueued = []
+        monkeypatch.setattr(
+            calibration,
+            "calibrate_instrument",
+            SimpleNamespace(enqueue=enqueued.append),
+        )
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_changelist"),
+            {"action": "recalibrate", "_selected_action": [instrument.pk]},
+            follow=True,
+        )
+
+        assert enqueued == ([instrument.pk] if queued else [])
+        assert text in response.content.decode()
+
+    @pytest.mark.parametrize(
+        ("status", "heartbeat_minutes_ago", "done", "expected"),
+        [
+            (
+                "calibrating",
+                None,
+                None,
+                "Queued at 2026-11-29 14:00, waiting for a worker.",
+            ),
+            ("calibrating", 1, 120, "120 of 480 children simulated"),
+            ("calibrating", 10, 120, "The worker stopped responding at"),
+            ("ready", 10, 480, ""),
+        ],
+        ids=["queued", "running", "worker-stopped", "ready"],
+    )
+    def test_calibration_progress(
+        self, instrument_row_factory, status, heartbeat_minutes_ago, done, expected
+    ):
+        """While calibrating, the instrument shows its progress or a stopped worker."""
+        import datetime
+
+        from django.contrib import admin as django_admin
+        from django.utils import timezone
+
+        heartbeat = (
+            None
+            if heartbeat_minutes_ago is None
+            else timezone.now() - datetime.timedelta(minutes=heartbeat_minutes_ago)
+        )
+        instrument = instrument_row_factory(
+            status=status,
+            calibration_queued=datetime.datetime(
+                2026, 11, 29, 14, 0, tzinfo=datetime.UTC
+            ),
+            calibration_heartbeat=heartbeat,
+            calibration_done=done,
+            calibration_total=480,
+        )
+        model_admin = django_admin.site._registry[Instrument]
+
+        assert expected in model_admin.calibration_progress(instrument)
+        if not expected:
+            assert model_admin.calibration_progress(instrument) == ""
+
+    def test_instrument_page_before_calibration_and_with_flagged_cells(
+        self, admin_client, instrument_row_factory
+    ):
+        """Without quality rows the page says so, and flagged cells are listed."""
+        from experiments.models import InstrumentCalibration
+
+        instrument = instrument_row_factory()
+        InstrumentCalibration.objects.create(
+            instrument=instrument,
+            length=7,
+            sex="Male",
+            age=22,
+            alpha=1,
+            beta=1,
+            n=2,
+            flags="fallback,small_cell",
+        )
+
+        response = admin_client.get(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,))
+        )
+
+        content = response.content.decode()
+        assert "Not calibrated yet." in content
+        cell = "<td style='border: 1px solid #ccc; padding: 2px 8px'>{}</td>"
+        assert (
+            "".join(
+                cell.format(v)
+                for v in ("7 items", "Male", "22 months", 2, "fallback, small_cell")
+            )
+            in content
+        )
+
+    def test_saving_an_unchanged_max_length_does_not_recalibrate(
+        self, admin_client, instrument_row_factory, monkeypatch
+    ):
+        """Saving without raising max_length queues nothing."""
+        from types import SimpleNamespace
+
+        from experiments.cdi import calibration
+
+        instrument = instrument_row_factory(max_length=10)
+        enqueued = []
+        monkeypatch.setattr(
+            calibration,
+            "calibrate_instrument",
+            SimpleNamespace(enqueue=enqueued.append),
+        )
+
+        response = admin_client.post(
+            reverse("admin:experiments_instrument_change", args=(instrument.pk,)),
+            {"max_length": 10},
+        )
+
+        assert response.status_code == 302
+        assert enqueued == []
+
+
+def test_cdi_fieldset_takes_the_measure_from_the_instrument(experiment_admin):
+    """There is no separate assessment type: the instrument fixes the measure."""
+    cdi = dict(experiment_admin.fieldsets)["CDI administration"]
+
+    assert cdi["fields"] == ("instrument", "num_words", "typical_dev")
+    assert "⚠️ marks instruments" in cdi["description"]
+    assert not hasattr(Experiment, "assess_type")
+
+
+def test_experiment_page_cannot_add_change_or_delete_instruments(rf, admin_user):
+    """Instruments are managed on their own page, not from an experiment."""
+    from django.contrib import admin as django_admin
+
+    model_admin = django_admin.site._registry[Experiment]
+    request = rf.get("/")
+    request.user = admin_user
+
+    widget = model_admin.formfield_for_dbfield(
+        Experiment._meta.get_field("instrument"), request
+    ).widget
+
+    assert not widget.can_add_related
+    assert not widget.can_change_related
+    assert not widget.can_delete_related
+    assert widget.can_view_related
+
+
+class TestCalibrationRunAdmin:
+    """Calibration runs replace the raw task results in the admin."""
+
+    @staticmethod
+    def _run(task_path, instrument_id, status="SUCCESSFUL"):
+        from django_tasks_db.models import DBTaskResult, get_date_max
+
+        return DBTaskResult.objects.create(
+            task_path=task_path,
+            args_kwargs={"args": [instrument_id], "kwargs": {}},
+            backend_name="default",
+            run_after=get_date_max(),
+            status=status,
+        )
+
+    def test_lists_calibration_runs_with_their_instrument(
+        self, admin_client, cdi_instrument
+    ):
+        """Only calibration tasks are listed, each linking to its instrument."""
+        self._run("experiments.cdi.calibration.calibrate_instrument", cdi_instrument.pk)
+        self._run("some.other.task", cdi_instrument.pk)
+        self._run("experiments.cdi.calibration.calibrate_instrument", 999_999)
+
+        response = admin_client.get(
+            reverse("admin:background_tasks_calibrationrun_changelist")
+        )
+
+        content = response.content.decode()
+        assert response.status_code == 200
+        assert "Instrument calibration runs" in content
+        assert (
+            reverse("admin:experiments_instrument_change", args=(cdi_instrument.pk,))
+            in content
+        )
+        assert "Deleted instrument 999999" in content
+        assert response.context["cl"].result_count == 2
+
+    def test_calibration_runs_are_their_own_admin_app(self, admin_client):
+        """Calibration runs have their own app page, apart from the experiments."""
+        experiments = admin_client.get(
+            reverse("admin:app_list", args=("experiments",))
+        ).content.decode()
+        tasks = admin_client.get(
+            reverse("admin:app_list", args=("background_tasks",))
+        ).content.decode()
+
+        assert "calibration run" not in experiments.lower()
+        assert "Instrument calibration runs" in tasks
+        assert "Background tasks" in tasks
+
+    def test_raw_task_results_are_not_registered(self):
+        """The generic "Task Results" page is replaced by calibration runs."""
+        from django.contrib import admin as django_admin
+        from django_tasks_db.models import DBTaskResult
+
+        assert DBTaskResult not in django_admin.site._registry

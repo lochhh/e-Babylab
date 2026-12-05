@@ -3,18 +3,27 @@
 import datetime
 import logging
 import uuid
+from collections import Counter
+from typing import ClassVar
 
 from django import forms
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth.models import Group
 from django.core.exceptions import ValidationError
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.forms import models
 from django.forms.widgets import DateInput
+from django.urls import reverse
+from django.utils.html import format_html
 
+from .cdi import package as cdi_package
+from .cdi.calibration import MIN_LENGTH
 from .models import (
     ANSWER_TYPE_MODEL,
     Experiment,
+    Instrument,
+    InstrumentCalibration,
+    InstrumentQuality,
     Question,
     SubjectData,
 )
@@ -205,6 +214,27 @@ class QuestionInlineFormSet(models.BaseInlineFormSet):
             )
         super().__init__(*args, **kwargs)
 
+    def clean(self):
+        """Require age and sex questions when the experiment administers a CDI.
+
+        CDI estimates depend on the participant's age and sex, so both must be asked.
+        """
+        super().clean()
+        if not self.instance.instrument_id:
+            return
+        asked = {
+            form.cleaned_data.get("question_type")
+            for form in self.forms
+            if form.cleaned_data
+            and not form.cleaned_data.get("DELETE")
+            and form.cleaned_data.get("required")
+        }
+        if not {Question.AGE, Question.SEX} <= asked:
+            raise ValidationError(
+                "Experiments with a CDI instrument need a required age and a required"
+                " sex question, to compute CDI estimates."
+            )
+
 
 class ExperimentForm(forms.ModelForm):
     """Provides the multi-select fields containing a list of all existing groups."""
@@ -221,6 +251,68 @@ class ExperimentForm(forms.ModelForm):
         widget=FilteredSelectMultiple("groups", is_stacked=False),
     )
 
+    def __init__(self, *args, **kwargs):
+        """Offer ready instruments, marking those with warnings at this test length.
+
+        Each label gives the Wordbank children and the longest calibrated test; builds
+        that would still share a label are told apart by their data hash.
+
+        The experiment's current instrument stays listed even while it recalibrates.
+        """
+        super().__init__(*args, **kwargs)
+        field = self.fields["instrument"]
+        ready = Q(status=Instrument.READY)
+        if self.instance.instrument_id:
+            ready |= Q(pk=self.instance.instrument_id)
+        field.queryset = Instrument.objects.filter(ready)
+        length = self.instance.num_words
+        warned = set(
+            InstrumentQuality.objects.filter(length=length, warning=True).values_list(
+                "instrument", flat=True
+            )
+        ) | set(
+            InstrumentCalibration.objects.filter(length=length)
+            .exclude(flags="")
+            .values_list("instrument", flat=True)
+        )
+
+        def describe(obj):
+            parts = [str(obj)]
+            if obj.n_children:
+                parts.append(f"{obj.n_children:,} children")
+            if obj.max_length:
+                parts.append(f"up to {obj.max_length} items")
+            return " · ".join(parts)
+
+        names = Counter(describe(instrument) for instrument in field.queryset)
+
+        def label(obj):
+            name = describe(obj)
+            if names[name] > 1:  # e.g. two builds of the same size on the same day
+                name = f"{name} (build {obj.data_hash[:7]})"
+            return f"⚠️ {name}" if obj.pk in warned else name
+
+        field.label_from_instance = label
+
+    def clean(self):
+        """Check the test length is one the instrument is calibrated for."""
+        cleaned = super().clean()
+        instrument = cleaned.get("instrument")
+        num_words = cleaned.get("num_words")
+        if (
+            instrument
+            and instrument.max_length
+            and num_words is not None
+            and not MIN_LENGTH <= num_words <= instrument.max_length
+        ):
+            self.add_error(
+                "num_words",
+                f"This instrument is calibrated for {MIN_LENGTH}-"
+                f"{instrument.max_length} items. Increase its longest calibrated"
+                " test on the instrument page to use more.",
+            )
+        return cleaned
+
     def clean_sharing_groups(self):
         """Validate sharing_groups is consistent with sharing_option."""
         sharing_option = self.cleaned_data.get("sharing_option")
@@ -236,12 +328,37 @@ class ExperimentForm(forms.ModelForm):
         return groups
 
 
+class _WordCheckbox(forms.CheckboxInput):
+    """A checkbox that also submits which word it is for.
+
+    The hidden input is part of the widget, so templates that render each field
+    (including experiments' saved copies) send it without changes.
+    """
+
+    def __init__(self, word_id, attrs=None):
+        super().__init__(attrs)
+        self.word_id = word_id
+
+    def render(self, name, value, attrs=None, renderer=None):
+        """Render the checkbox and a hidden input with the word id."""
+        checkbox = super().render(name, value, attrs, renderer)
+        return format_html(
+            '{}<input type="hidden" name="{}" value="{}">',
+            checkbox,
+            VocabularyChecklistForm.WORD_ID_FIELD,
+            self.word_id,
+        )
+
+
 class VocabularyChecklistForm(forms.Form):
     """Generates the vocabulary checklist form."""
 
+    WORD_ID_FIELD = "cdi_word_id"
+
     def __init__(self, *args, **kwargs):
-        """Build a single checkbox field for the given CDI word."""
+        """Build a single checkbox field for the given CDI word (and its word id)."""
         word = kwargs.pop("word", None)
+        word_id = kwargs.pop("word_id", None)
         super().__init__(*args, **kwargs)
 
         if word:
@@ -249,7 +366,7 @@ class VocabularyChecklistForm(forms.Form):
             self.fields[field_name] = forms.BooleanField(
                 label=word,
                 required=False,
-                widget=forms.CheckboxInput(attrs={"class": "list-unstyled"}),
+                widget=_WordCheckbox(word_id, attrs={"class": "list-unstyled"}),
             )
 
 
@@ -257,3 +374,82 @@ class ImportForm(forms.Form):
     """Provides the form for ZIP file upload when an experiment is to be imported."""
 
     import_file = forms.FileField(label="ZIP File")
+
+
+class InstrumentUploadForm(forms.ModelForm):
+    """Upload a CDI instrument package (.cdi.zip) built by the R script."""
+
+    package_file = forms.FileField(
+        label="Package (.cdi.zip)",
+        help_text="The file written by build_cdi_instrument.R.",
+    )
+
+    class Meta:
+        """Only the longest test length is chosen; the rest comes from the package."""
+
+        model = Instrument
+        fields = ["max_length"]
+        help_texts: ClassVar = {
+            "max_length": "Longest test to calibrate, in items (default 50)."
+        }
+
+    def __init__(self, *args, **kwargs):
+        """Default the longest calibrated test to 50 items."""
+        super().__init__(*args, **kwargs)
+        self.fields["max_length"].initial = cdi_package.DEFAULT_MAX_LENGTH
+        self.fields["max_length"].min_value = MIN_LENGTH
+        self.package_bytes = b""
+
+    def clean(self):
+        """Validate the package and reject a build that is already registered."""
+        cleaned = super().clean()
+        upload = cleaned.get("package_file")
+        if upload:
+            self.package_bytes = upload.read()
+            try:
+                package = cdi_package.read_package(self.package_bytes)
+            except cdi_package.PackageError as exc:
+                self.add_error("package_file", exc.problems)
+                return cleaned
+            existing = cdi_package.find_registered(package)
+            if existing:
+                url = reverse(
+                    "admin:experiments_instrument_change", args=(existing.pk,)
+                )
+                self.add_error(
+                    "package_file",
+                    format_html(
+                        'This package is already registered as <a href="{}">{}</a>.',
+                        url,
+                        existing,
+                    ),
+                )
+        return cleaned
+
+
+class InstrumentChangeForm(forms.ModelForm):
+    """Extend an instrument's calibration to longer tests."""
+
+    class Meta:
+        """Everything else about an instrument is fixed by its package."""
+
+        model = Instrument
+        fields = ["max_length"]
+        help_texts: ClassVar = {
+            "max_length": "Raise to calibrate longer tests. It can't be lowered."
+        }
+
+    def clean_max_length(self):
+        """Allow only growth, up to the number of words."""
+        value = self.cleaned_data["max_length"]
+        current = self.instance.max_length or 0
+        if value is None or value < current:
+            raise ValidationError(
+                f"The longest calibrated test can't be lowered below {current}."
+            )
+        if value > self.instance.n_words:
+            raise ValidationError(
+                f"An instrument with {self.instance.n_words} words can be calibrated"
+                f" for at most {self.instance.n_words} items."
+            )
+        return value
