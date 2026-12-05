@@ -72,12 +72,12 @@ def test_trial_type_becomes_calibration_flag_on_reverse(
     assert migrated.is_calibration is is_calibration
 
 
-BEFORE_LEGACY_DROP = ("experiments", "0022_remove_experiment_assess_type")
-LEGACY_DROP = ("experiments", "0023_drop_legacy_instruments")
+BEFORE_LEGACY_DROP = ("experiments", "0021_cdi_package")
+LEGACY_DROP = ("experiments", "0022_drop_legacy_instruments")
 
 
 def test_legacy_instruments_are_dropped_and_experiments_kept(migrator):
-    """0023 removes 14-file instruments; their experiments and estimates stay."""
+    """0022 removes 14-file instruments; their experiments and estimates stay."""
     apps = migrator(BEFORE_LEGACY_DROP)
     user = apps.get_model("auth", "User").objects.create(username="legacy")
     legacy = apps.get_model("experiments", "Instrument").objects.create(

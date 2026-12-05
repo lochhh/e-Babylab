@@ -166,7 +166,7 @@ def test_post_migrate_does_nothing_unless_migrated_to_the_latest(
         from django.db.migrations import Migration
 
         plan = [
-            (Migration("0024_remove_legacy_instrument_fields", "experiments"), True)
+            (Migration("0023_remove_legacy_instrument_fields", "experiments"), True)
         ]
     else:
         monkeypatch.setattr(

@@ -15,7 +15,7 @@ def drop_legacy_instruments(apps, schema_editor):
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('experiments', '0022_remove_experiment_assess_type'),
+        ('experiments', '0021_cdi_package'),
     ]
 
     operations = [

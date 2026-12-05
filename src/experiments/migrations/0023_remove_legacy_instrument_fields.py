@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('experiments', '0023_drop_legacy_instruments'),
+        ('experiments', '0022_drop_legacy_instruments'),
     ]
 
     operations = [
