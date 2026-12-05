@@ -689,7 +689,7 @@ differences from the papers.
 ### File Structure
 
 - `src/experiments/models.py`: `CdiWordLabel`.
-- `src/experiments/migrations/0029_cdiwordlabel.py`: generated.
+- `src/experiments/migrations/0024_cdiwordlabel.py`: generated.
 - `src/experiments/cdi/labels.py`: `word_labels`, `apply_overrides`, `repeated_words`.
 - `src/experiments/cdi/run.py`: use effective labels.
 - `src/experiments/admin.py`: `scrolling_table`, the words fieldset on `InstrumentAdmin`, `CdiWordLabelInline`, and

@@ -313,7 +313,9 @@ The interactive Reactflow admin editor (PR 2b) uses a **scoped Vite build** in `
 | PR 2a | Stage 2: Server-side dwell check + attention getter trial type + Mermaid read-only flowchart | Large | Merged (#39) → `v2.0.0a4` |
 | PR 2a-fix | Stage 2 follow-up: recover unsent media uploads, wait for uploads on fullscreen exit / global timeout | Medium | Branch `interrupted-trials`, PR not yet opened → `v2.0.0a4` |
 | PR 2b | Stage 2: Interactive Reactflow admin editor for trial branching | Large — custom admin view + bundled JS | Not started |
-| PR 3 | Stage 3: Response-contingent branching (`TrialBranchRule`, feedback audio, `is_success`) | Medium | Not started → `v2.0.0a5` |
+| CDI | CDI instrument packages: `.cdi.zip` built by an R script, server-side calibration per test length in a background worker, theta scores, held-out quality checks (`.claude/plans/cdi.md`) | Large | Branch `cdi-instrument-package`, rebased on main, migrations squashed to 0021–0023; PR not yet opened → `v2.0.0a5` |
+| CDI labels | Per-experiment CDI word labels; docs on how estimation differs from the papers (`cdi.md` §3) | Medium | Not started; before `v2.0.0b1` |
+| PR 3 | Stage 3: Response-contingent branching (`TrialBranchRule`, feedback audio, `is_success`) | Medium | Not started → `v2.0.0a6` |
 | PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`, session accumulators) | Large | Not started |
 | PR 5 | Stage 5: Gaze-triggered stimulus selection (`selectstimulus` endpoint, stimulus pairs) | Large | Not started |
 | PR 6 | Stage 6: Native text stimuli | Small — new field type, frontend rendering | Not started |
@@ -338,7 +340,8 @@ PR 5 (gaze-triggered) is needed for looking-while-listening and active learning 
 |---|---|---|
 | `v2.0.0a3` | PR 1 (#31) dynamic trial fetching, plus #35, #36, #38 | Done 2026-09-27 |
 | `v2.0.0a4` | PR 2a (#39): attention getters, gaze dwell time check, trial type, Mermaid flowchart; PR 2a-fix: recovery of unsent media uploads | #39 and PR 2a-fix merged |
-| `v2.0.0a5` | PR 3: response-contingent branching, feedback audio, repeat (incl. repeat after AG) | PR 3 merged; MVP feature-complete |
+| `v2.0.0a5` | CDI instrument packages and server-side calibration. Upgrading: old 14-file instruments are deleted on `migrate` (rebuild them with the R script); deployments need the new `worker` service; databases that ran the branch's unsquashed migrations need `migrate experiments 0023 --fake` then `migrate --prune experiments` | CDI PR merged |
+| `v2.0.0a6` | PR 3: response-contingent branching, feedback audio, repeat (incl. repeat after AG) | PR 3 merged; MVP feature-complete |
 | `v2.0.0b1` | Freeze: no new features or model changes, only fixes and docs | Researchers trial a real MVP design on the test server |
 | `v2.0.0rc1` | Migration reset, docs refresh (incl. Trial screenshot), release notes | Beta feedback resolved |
 | `v2.0.0` | Stable MVP | rc unchanged after a test-server soak; fresh install + experiment import/export checked |
