@@ -9,7 +9,7 @@ All CDI planning in one place:
 
 ## CDI Instrument Package and Server-Side Calibration — Design
 
-Status: approved (2026-11-27); implementation in progress
+Status: approved (2026-11-27); implemented
 
 ### Why
 
@@ -252,10 +252,12 @@ breaks running studies.
 **Permissions.** Instruments are public, so uploading should be limited to trusted users via the existing Django
 add permission on `Instrument`. That's configuration, not new code.
 
-**Scoring.** `estimate_cdi()` uses `cdi.cat` with the calibration for (`num_words`, sex, age). It stores the
-estimate, plus the mode and flags on `SubjectData`, so later re-scoring is possible. If the instrument has no calibration for
-the current `METHOD_REVISION` (just uploaded, imported or recalibrating), the mode is stored, the estimate left
-empty and a `pending_calibration` flag set; the calibration job re-scores those participants when it finishes.
+**Scoring.** `estimate_cdi()` uses `cdi.cat` with the calibration for (`num_words`, sex, age). It stores three
+scores and the flags on `SubjectData`: the calibrated (Babylex) estimate, the IRT theta, and the full-CDI score that theta
+predicts (the sum of each word's 2PL probability of a yes), so researchers can compare the two methods. Re-scoring
+recomputes everything from the stored answers. If the instrument has no calibration for the current `METHOD_REVISION`
+(just uploaded, imported or recalibrating), theta and its estimate are stored, the Babylex estimate left empty and a
+`pending_calibration` flag set; the calibration job re-scores those participants when it finishes.
 
 **Experiment import/export.** `import_export.py` today bundles the instrument's CSV files and matches instruments by
 `instr_name`. It changes to:
@@ -277,8 +279,8 @@ empty and a `pending_calibration` flag set; the calibration job re-scores those 
   that ages outside the instrument's norms are scored with the nearest age and flagged instead of having to match.
 - `docs/source/user_guide/experiment-administration.md` and `docs/source/faq/general.md`: describe the new
   import/export behaviour.
-- `docs/source/user_guide/participant-data.md` and the participant report: list the new stored fields (mode,
-  out-of-range-age flag) next to the CDI estimate.
+- `docs/source/user_guide/participant-data.md` and the participant report: list the new stored fields (theta,
+  theta-based estimate, `nearest_age` flag) next to the CDI estimate.
 - `docs/source/user_guide/video-tutorials.md`: note that the CDI set-up video shows the old 14-file flow.
 
 **Release notes** collect the behaviour changes:
@@ -355,7 +357,7 @@ empty and a `pending_calibration` flag set; the calibration job re-scores those 
   per process by `(pk, package.name)`. Tables only for calibration (`InstrumentCalibration`) and quality
   (`InstrumentQuality`). No word/norm/child tables.
 - **Scoring before calibration is ready** (user decision): the CDI always runs; if the instrument has no calibration
-  for the current `METHOD_REVISION`, the mode is stored, the estimate left `None`, and the flag `pending_calibration`
+  for the current `METHOD_REVISION`, theta and its estimate are stored, the Babylex estimate left `None`, and the flag `pending_calibration`
   set. The calibration task re-scores those participants when it finishes. So an imported or recalibrating instrument
   never blocks participants (this supersedes "can't run until ready" in §5 import).
 - **Mode** is `argmax` over totals 0..N of the summed `norm.logpdf` (no `+1`, no `ones` start); calibration absorbs
@@ -520,6 +522,7 @@ reports stay accurate. Scores are unaffected.
   | Ability estimate | none | weighted likelihood (WLE, Warm 1989) | maximum likelihood (catsim), starting at θ = −5; while all answers are the same, Dodd's heuristic moves θ toward the item difficulties. With corrected norms ML and WLE differ by at most .006 in r (Norwegian WS simulations) |
   | Per-word norms | normal fit to each word's histogram of full-CDI scores (age × sex) | normal fit by maximum likelihood, smoothed by a polynomial (linear if the age's MAD < 100, else cubic) | the same, with closed-form normal fits (identical maximum), cells with more than 5 children, smoothing over words in difficulty order as in the original code, and a floor of 20 on smoothed means and SDs |
   | Score | mode of the product of the word distributions, rescaled `N(m − min)/(max − min)`, where min/max are the modes for a virtual child answering every word on the form no/yes | mode of the summed log densities, linearly rescaled to the full range | mode of the summed log densities (`norm.logpdf`), then a calibration line `α + β × mode` fitted per test length, age and sex on simulated tests of the Wordbank children, clamped to 0–N |
+  | Scores reported | the rescaled mode | the rescaled mode | the calibrated estimate, plus θ and the full-CDI score θ predicts (sum of each word's 2PL probability of a yes; not calibrated), for comparison |
   | Accuracy checked on | the same Wordbank children (real-data simulations) | the same | 20% of children held out from all fitting, against an age-and-sex-mean baseline (shown on the instrument page) |
   | Ages outside the norms | not covered | not covered | scored with the nearest age with norms, flagged `nearest_age` |
   | Changing an answer | – | – | allowed; the next word is chosen again from the corrected answers |
@@ -795,7 +798,7 @@ def test_override_with_special_characters(client, cdi_subject_factory, cdi_instr
     # page escapes it (b"&lt;b&gt;" in content for the first); answering stores it exactly
 def test_estimate_unchanged_by_overrides(client, cdi_subject_factory, cdi_instrument):
     # two subjects, same 6 answers from package.cohort.answers[0]; one experiment overrides every asked word;
-    # both SubjectData end with the same cdi_mode and cdi_estimate
+    # both SubjectData end with the same cdi_estimate, cdi_irt_theta and cdi_theta_estimate
 def test_override_shared_by_two_words_stores_each_word_id(client, cdi_subject_factory, cdi_instrument):
     # override the first two asked words (run once to learn them) both to "same"; answer both;
     # CdiResult rows have the two distinct word_ids, both given_label "same"
