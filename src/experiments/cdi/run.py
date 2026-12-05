@@ -104,8 +104,8 @@ def _calibration_line(instrument, length, sex, age):
 def estimate_cdi(run_uuid, _recheck=False):
     """Score a participant's CDI answers and store their scores and flags.
 
-    The scores are the calibrated (BabyLex) estimate and its mode, and the IRT theta
-    and the full-CDI score that theta predicts.
+    The scores are the calibrated (BabyLex) estimate, and the IRT theta and the
+    full-CDI score that theta predicts.
 
     Ages without norms (outside the instrument's ages, or in a gap) use the nearest
     age that has them (flag ``nearest_age``). Without a calibration for the current
@@ -164,14 +164,12 @@ def estimate_cdi(run_uuid, _recheck=False):
         flags.append("pending_calibration")
 
     subject_data.cdi_estimate = estimate
-    subject_data.cdi_mode = mode
     subject_data.cdi_theta_estimate = cat.expected_total(a, b, theta)
     subject_data.cdi_irt_theta = theta
     subject_data.cdi_flags = ",".join(flags)
     subject_data.save(
         update_fields=[
             "cdi_estimate",
-            "cdi_mode",
             "cdi_theta_estimate",
             "cdi_irt_theta",
             "cdi_flags",

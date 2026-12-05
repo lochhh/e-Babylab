@@ -1150,7 +1150,6 @@ class SubjectDataAdmin(
         "resolution_w",
         "resolution_h",
         "cdi_estimate",
-        "cdi_mode",
         "cdi_theta_estimate",
         "cdi_irt_theta",
         "cdi_flags",

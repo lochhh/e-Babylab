@@ -245,7 +245,6 @@ def test_instruments_record_when_they_were_created(instrument_row_factory):
     ("field", "label"),
     [
         ("cdi_estimate", "Babylex CDI estimate"),
-        ("cdi_mode", "CDI mode"),
         ("cdi_theta_estimate", "Theta-based CDI estimate"),
         ("cdi_irt_theta", "CDI IRT theta"),
         ("cdi_flags", "CDI flags"),
