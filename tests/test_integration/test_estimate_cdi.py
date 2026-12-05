@@ -63,7 +63,9 @@ def test_reference_runs_estimate(cdi_subject_factory, cdi_instrument, case):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("case", _REFERENCE_RUNS[:3], ids=lambda case: str(case["data_id"]))
+@pytest.mark.parametrize(
+    "case", _REFERENCE_RUNS[:3], ids=lambda case: str(case["data_id"])
+)
 def test_theta_is_the_ability_over_the_items_in_the_order_asked(
     cdi_subject_factory, cdi_instrument, case
 ):
