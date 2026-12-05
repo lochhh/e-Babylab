@@ -1,8 +1,9 @@
 # Norwegian WS production fixture package
 
-`norwegian-ws-production-fixture.cdi.zip` is a small CDI instrument package for tests. It is cut from a full
-package built with `src/experiments/static/experiments/build_cdi_instrument.R` (script version 1) from Wordbank
-Norwegian WS production data retrieved on 2026-11-27 (9,225 children, 731 words).
+`norwegian-ws-production-2026-11-29-fixture.cdi.zip` is a small CDI instrument package for tests. It is cut from
+`norwegian-ws-production-2026-11-29.cdi.zip`, a full package (not tracked) built with
+`src/experiments/static/experiments/build_cdi_instrument.R` (script version 1) from Wordbank Norwegian WS production
+data retrieved on 2026-11-29 (9,225 children, 731 words).
 
 The cut keeps every word and both IRT fits, but only ages 22–24: their norms, and 40 children per age × sex
 (32 from the training split and 8 from the test split, sampled with seed 1). That is 240 children, 48 of them
@@ -21,7 +22,7 @@ cut `children.csv`.
    ```
 
 2. Cut the fixture with this script, run with the project's Python environment
-   (`python cut.py FULL.cdi.zip norwegian-ws-production-fixture.cdi.zip`):
+   (`python cut.py FULL.cdi.zip norwegian-ws-production-2026-11-29-fixture.cdi.zip`):
 
    ```python
    """Cut the committed test fixture from a full Norwegian WS production package."""
@@ -61,18 +62,18 @@ cut `children.csv`.
    print(meta["n_words"], meta["n_children"])
    ```
 
-## Golden cases
+## Reference runs
 
-`golden_cases.json` records, for 12 fixture children, the items `experiments.cdi.cat` asks in a 50-item test
+`reference_runs.json` records, for 12 fixture children, the items `experiments.cdi.cat` asks in a 50-item test
 (answered with each child's Wordbank answers) and the mode after 10, 25 and 50 items, together with the
 `METHOD_REVISION` it was made with. Per age there is one late talker (near the 10th percentile), one child near the
 90th percentile and two in between, alternating sexes. `tests/test_unit/test_cdi_cat.py` checks them. When a change
 deliberately moves them, regenerate the file and increment `METHOD_REVISION` in the same change. Regenerate with this
 script, run from `src/` with the project's Python environment
-(`python make_golden.py norwegian-ws-production-fixture.cdi.zip golden_cases.json`):
+(`python make_reference_runs.py norwegian-ws-production-2026-11-29-fixture.cdi.zip reference_runs.json`):
 
 ```python
-"""Write golden_cases.json: 12 fixture children run through cdi.cat (50 items)."""
+"""Write reference_runs.json: 12 fixture children run through cdi.cat (50 items)."""
 
 import json, sys
 

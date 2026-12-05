@@ -155,7 +155,7 @@ Move the adaptive test and scoring logic out of the views into `cdi/cat.py`, wit
 - scoring: running sum of `norm.logpdf` over 0..N, mode, calibration, clamp.
 
 Define `METHOD_REVISION` in this module: a plain integer, incremented whenever a change alters which items are
-asked or the estimate they produce. The golden-case tests (§6) record the revision they were baselined with, so a
+asked or the estimate they produce. The reference-run tests (§6) record the revision they were baselined with, so a
 change that moves an estimate fails the tests until the baseline and the revision are updated together. The live test
 views and the calibration job both use this module, so calibration always matches scoring.
 
@@ -293,7 +293,7 @@ recomputes everything from the stored answers. If the instrument has no calibrat
 
 #### 6. Testing
 
-- **Golden cases:** run `cdi.cat` on 10–20 real children from the small committed package (below), answering each
+- **Reference runs:** run `cdi.cat` on 10–20 real children from the small committed package (below), answering each
   word with the child's Wordbank answer. Choose children across age, sex and vocabulary level, including late
   talkers and children near the ceiling. Record per child the items asked, in order, and the estimate at a few test
   lengths (e.g. 10, 25, 50), with the `METHOD_REVISION` they were baselined with. Re-baseline deliberately when
@@ -555,7 +555,7 @@ reports stay accurate. Scores are unaffected.
 
 ## CDI instrument packages: manual test plan
 
-Package for most checks: `tests/data/norwegian-ws-production-package/norwegian-ws-production-fixture.cdi.zip`
+Package for most checks: `tests/data/norwegian-ws-production-package/norwegian-ws-production-2026-11-29-fixture.cdi.zip`
 (Norwegian WS production, ages 22–24 months, 240 children). Calibrating it for 10 items takes seconds;
 a full Wordbank package takes minutes.
 
@@ -634,7 +634,7 @@ a full Wordbank package takes minutes.
 
 ### R script (optional; needs a Redivis token)
 
-- [ ] `Rscript build_cdi_instrument.R Norwegian WS production`. **Expect:**
+- [x] `Rscript build_cdi_instrument.R Norwegian WS production` (built the 2026-11-29 package the test fixture is cut from). **Expect:**
   - logs naming the words and ages it left out, and repeated words;
   - a `norwegian-ws-production-<date>.cdi.zip` that uploads and reaches _ready_.
 
@@ -666,7 +666,7 @@ differences from the papers.
   create `CdiWordLabel` rows (function-scoped DB rows roll back).
 - Public functions: type hints and Google docstrings (Args/Returns).
 - `experiments/cdi/labels.py` imports nothing from Django models at module level (pure helpers take plain values).
-- Scoring never reads labels. `METHOD_REVISION` and `golden_cases.json` stay unchanged.
+- Scoring never reads labels. `METHOD_REVISION` and `reference_runs.json` stay unchanged.
 - Word table box: `max-height: 400px; overflow-y: auto`; header cells `position: sticky; top: 0; background: #fff`.
 - Collapsed fieldsets use Grappelli classes `("grp-collapse grp-closed",)`.
 - Commits: verb-first summary, optional bullets on why, no `feat:` prefix, no Co-Authored-By line.

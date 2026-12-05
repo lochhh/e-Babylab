@@ -1,8 +1,8 @@
 """Integration tests for estimate_cdi with the Norwegian WS fixture package.
 
 The fixture instrument is calibrated for 5-10 items (``cdi_instrument``), so experiments
-here use 10 items. Golden children come from
-``tests/data/norwegian-ws-production-package/golden_cases.json``.
+here use 10 items. Reference runs come from
+``tests/data/norwegian-ws-production-package/reference_runs.json``.
 """
 
 import json
@@ -17,18 +17,18 @@ from experiments.cdi.run import estimate_cdi
 from experiments.models import CdiResult, InstrumentCalibration
 
 LENGTH = 10
-_GOLDEN = json.loads(
+_REFERENCE_RUNS = json.loads(
     (
         pathlib.Path(__file__).parents[1]
         / "data"
         / "norwegian-ws-production-package"
-        / "golden_cases.json"
+        / "reference_runs.json"
     ).read_text()
 )["cases"]
 
 
-def _golden_answers(instrument, case):
-    """The golden child's first LENGTH items, real answers, age and sex."""
+def _reference_answers(instrument, case):
+    """The reference child's first LENGTH items, real answers, age and sex."""
     package = cdi_package.load(instrument)
     i = list(package.cohort.data_id).index(case["data_id"])
     answers = package.cohort.answers[i]
@@ -41,10 +41,10 @@ def _golden_answers(instrument, case):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("case", _GOLDEN, ids=lambda case: str(case["data_id"]))
-def test_golden_children(cdi_subject_factory, cdi_instrument, case):
-    """Golden children get the recorded mode and the calibrated estimate."""
-    answers, age, sex = _golden_answers(cdi_instrument, case)
+@pytest.mark.parametrize("case", _REFERENCE_RUNS, ids=lambda case: str(case["data_id"]))
+def test_reference_runs_estimate(cdi_subject_factory, cdi_instrument, case):
+    """Reference runs get the recorded mode and the calibrated estimate."""
+    answers, age, sex = _reference_answers(cdi_instrument, case)
     subject = cdi_subject_factory(answers, age=age, sex=sex)
     line = InstrumentCalibration.objects.get(
         instrument=cdi_instrument, length=LENGTH, sex=sex.title(), age=age
@@ -63,12 +63,12 @@ def test_golden_children(cdi_subject_factory, cdi_instrument, case):
 
 
 @pytest.mark.django_db
-@pytest.mark.parametrize("case", _GOLDEN[:3], ids=lambda case: str(case["data_id"]))
+@pytest.mark.parametrize("case", _REFERENCE_RUNS[:3], ids=lambda case: str(case["data_id"]))
 def test_theta_is_the_ability_over_the_items_in_the_order_asked(
     cdi_subject_factory, cdi_instrument, case
 ):
     """The stored theta replays the answers in the order the words were asked."""
-    answers, age, sex = _golden_answers(cdi_instrument, case)
+    answers, age, sex = _reference_answers(cdi_instrument, case)
     subject = cdi_subject_factory(answers, age=age, sex=sex)
     bank = cat.make_item_bank(*cdi_package.load(cdi_instrument).irt("all"))
 
