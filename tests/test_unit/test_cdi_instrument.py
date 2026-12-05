@@ -103,33 +103,48 @@ def test_deleting_a_used_instrument_is_blocked(
         instrument.delete()
 
 
-def test_warned_lengths(instrument_row_factory):
-    """Lengths with a quality warning or a flagged cell are warned lengths."""
+@pytest.mark.parametrize(
+    ("length", "ages", "expected"),
+    [
+        (10, None, [23, 24]),
+        (10, range(22, 24), [23]),
+        (7, None, [22]),
+        (8, None, []),
+    ],
+    ids=["all-ages", "within-age-range", "other-length", "no-warnings"],
+)
+def test_warned_ages(instrument_row_factory, length, ages, expected):
+    """Ages with a quality warning or a flagged cell at the test length are warned."""
     instrument = instrument_row_factory()
-    for length, flags in ((5, ""), (7, "small_cell")):
+    for cell_length, age, flags in (
+        (10, 22, ""),
+        (10, 23, "small_cell"),
+        (7, 22, "fallback"),
+    ):
         InstrumentCalibration.objects.create(
             instrument=instrument,
-            length=length,
+            length=cell_length,
             sex="Female",
-            age=22,
+            age=age,
             alpha=0,
             beta=1,
             n=25,
             flags=flags,
         )
-    for length, warning in ((8, False), (9, True)):
+    # the all-ages row (age None) summarises the others, so it adds no age
+    for age, warning in ((22, False), (24, True), (None, True)):
         InstrumentQuality.objects.create(
             instrument=instrument,
-            length=length,
-            age=22,
+            length=10,
+            age=age,
             n=10,
-            r=0.95,
+            r=0.5 if warning else 0.95,
             rmse=10,
             age_only_rmse=50,
             warning=warning,
         )
 
-    assert instrument.warned_lengths() == {7, 9}
+    assert instrument.warned_ages(length, ages) == expected
 
 
 def test_register_creates_a_ready_instrument(db, cdi_instrument):

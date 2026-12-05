@@ -22,8 +22,6 @@ from .models import (
     ANSWER_TYPE_MODEL,
     Experiment,
     Instrument,
-    InstrumentCalibration,
-    InstrumentQuality,
     Question,
     SubjectData,
 )
@@ -252,7 +250,7 @@ class ExperimentForm(forms.ModelForm):
     )
 
     def __init__(self, *args, **kwargs):
-        """Offer ready instruments, marking those with warnings at this test length.
+        """Offer ready instruments.
 
         Each label gives the Wordbank children and the longest calibrated test; builds
         that would still share a label are told apart by their data hash.
@@ -265,16 +263,6 @@ class ExperimentForm(forms.ModelForm):
         if self.instance.instrument_id:
             ready |= Q(pk=self.instance.instrument_id)
         field.queryset = Instrument.objects.filter(ready)
-        length = self.instance.num_words
-        warned = set(
-            InstrumentQuality.objects.filter(length=length, warning=True).values_list(
-                "instrument", flat=True
-            )
-        ) | set(
-            InstrumentCalibration.objects.filter(length=length)
-            .exclude(flags="")
-            .values_list("instrument", flat=True)
-        )
 
         def describe(obj):
             parts = [str(obj)]
@@ -290,7 +278,7 @@ class ExperimentForm(forms.ModelForm):
             name = describe(obj)
             if names[name] > 1:  # e.g. two builds of the same size on the same day
                 name = f"{name} (build {obj.data_hash[:7]})"
-            return f"⚠️ {name}" if obj.pk in warned else name
+            return name
 
         field.label_from_instance = label
 

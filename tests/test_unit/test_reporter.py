@@ -984,7 +984,6 @@ def test_subject_worksheet_reports_the_cdi_scoring(
     assert data["old"] is True
     assert "mamma" not in data
     keys = list(data)
-    assert (
-        keys.index("Theta-based CDI estimate") == keys.index("Babylex CDI estimate") + 1
-    )
+    babylex = keys.index("Babylex CDI estimate")
+    assert keys.index("Theta-based CDI estimate") == babylex + 1
     assert keys.index("CDI IRT theta") == keys.index("Theta-based CDI estimate") + 1

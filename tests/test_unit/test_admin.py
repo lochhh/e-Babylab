@@ -2263,6 +2263,101 @@ class TestInstrumentPackageAdmin:
         assert "10 items" in content
 
     @pytest.mark.parametrize(
+        ("max_length", "shown"),
+        [(10, [5, 10]), (60, [5, 10, 25, 50]), (100, [5, 10, 25, 50, 75, 100])],
+        ids=["short", "between", "all"],
+    )
+    def test_quality_sections_cover_the_standard_lengths(
+        self, instrument_row_factory, max_length, shown
+    ):
+        """One collapsed section per standard length the instrument has."""
+        from experiments.models import InstrumentQuality
+
+        instrument = instrument_row_factory(max_length=max_length)
+        for length in range(5, max_length + 1):
+            InstrumentQuality.objects.create(
+                instrument=instrument,
+                length=length,
+                n=40,
+                r=0.9,
+                rmse=50,
+                age_only_rmse=100,
+            )
+
+        html = str(admin.site._registry[Instrument].quality_table(instrument))
+
+        assert html.count("<details") == len(shown)
+        assert re.findall(r"<summary>(\d+) items", html) == [str(n) for n in shown]
+
+    def test_quality_summary_gives_the_pooled_scores_and_warned_ages(
+        self, instrument_row_factory
+    ):
+        """A section's summary has the all-ages r and RMSE and the warned ages."""
+        from experiments.models import InstrumentQuality
+
+        instrument = instrument_row_factory(max_length=10)
+        for age, r, warning in (
+            (None, 0.91, True),
+            (22, 0.5, True),
+            (23, 0.95, False),
+            (24, 0.6, True),
+        ):
+            InstrumentQuality.objects.create(
+                instrument=instrument,
+                length=5,
+                age=age,
+                n=40,
+                r=r,
+                rmse=71.4,
+                age_only_rmse=100,
+                warning=warning,
+            )
+
+        html = str(admin.site._registry[Instrument].quality_table(instrument))
+
+        assert "<summary>5 items: r 0.91 · RMSE 71 · ⚠️ ages 22, 24</summary>" in html
+        assert "<summary>10 items</summary>" not in html  # no rows yet: no section
+        url = reverse("admin:experiments_instrument_quality", args=(instrument.pk,))
+        assert f'href="{url}"' in html
+
+    def test_full_quality_page_lists_every_row_as_text(
+        self, admin_client, cdi_instrument
+    ):
+        """The full quality page shows every row as CSV text, in the browser."""
+        from experiments.models import InstrumentQuality
+
+        response = admin_client.get(
+            reverse("admin:experiments_instrument_quality", args=(cdi_instrument.pk,))
+        )
+
+        assert response.status_code == 200
+        assert response["Content-Type"] == "text/plain; charset=utf-8"
+        assert "attachment" not in response.get("Content-Disposition", "")
+        lines = response.content.decode().splitlines()
+        assert lines[0] == (
+            "length,sex,age,children,r,rmse,age_and_sex_mean_rmse,warning"
+        )
+        assert (
+            len(lines)
+            == 1 + InstrumentQuality.objects.filter(instrument=cdi_instrument).count()
+        )
+        assert lines[1].startswith("5,all,all,")
+
+    def test_full_quality_page_needs_the_view_permission(
+        self, client, user, cdi_instrument
+    ):
+        """Staff without permission to view instruments can't open it."""
+        user.is_staff = True
+        user.save()
+        client.force_login(user)
+
+        response = client.get(
+            reverse("admin:experiments_instrument_quality", args=(cdi_instrument.pk,))
+        )
+
+        assert response.status_code == 403
+
+    @pytest.mark.parametrize(
         ("max_length", "message"),
         [(6, "can't be lowered"), (800, "at most 731")],
         ids=["lower", "above-n-words"],
@@ -2470,8 +2565,96 @@ def test_cdi_fieldset_takes_the_measure_from_the_instrument(experiment_admin):
     cdi = dict(experiment_admin.fieldsets)["CDI administration"]
 
     assert cdi["fields"] == ("instrument", "num_words", "typical_dev")
-    assert "⚠️ marks instruments" in cdi["description"]
     assert not hasattr(Experiment, "assess_type")
+
+
+@pytest.mark.parametrize(
+    ("age_choices", "num_words", "expected"),
+    [
+        ("22, 24", 10, "at 10 items for ages 22, 24 months"),
+        ("16, 36", 10, "at 10 items for ages 22, 24-26 months"),
+        ("23, 23", 10, None),
+        ("22, 24", 12, None),
+        (None, 10, "at 10 items for ages 22, 24-26 months"),
+    ],
+    ids=[
+        "age-range",
+        "wider-range",
+        "unwarned-age",
+        "unwarned-length",
+        "no-age-question",
+    ],
+)
+def test_save_warns_about_cdi_quality_at_the_ages_and_length(
+    experiment_admin,
+    experiment_factory,
+    instrument_row_factory,
+    rf,
+    user,
+    age_choices,
+    num_words,
+    expected,
+):
+    """Saving warns about the instrument at the experiment's ages and length."""
+    from experiments.models import InstrumentQuality
+
+    instrument = instrument_row_factory(max_length=20)
+    for age in (22, 24, 25, 26):
+        InstrumentQuality.objects.create(
+            instrument=instrument,
+            length=10,
+            age=age,
+            n=10,
+            r=0.5,
+            rmse=90,
+            age_only_rmse=100,
+            warning=True,
+        )
+    experiment = experiment_factory()
+    experiment.instrument, experiment.num_words = instrument, num_words
+    experiment.save()
+    if age_choices:
+        Question.objects.create(
+            experiment=experiment,
+            text="Date of birth",
+            question_type=Question.AGE,
+            choices=age_choices,
+            required=True,
+            position=1,
+        )
+    request = rf.post("/")
+    request.user = user
+    request._messages = MagicMock()
+
+    experiment_admin.save_related(
+        request, MagicMock(instance=experiment), formsets=[], change=True
+    )
+
+    if expected is None:
+        request._messages.add.assert_not_called()
+    else:
+        message = str(request._messages.add.call_args.args[1])
+        url = reverse("admin:experiments_instrument_change", args=(instrument.pk,))
+        assert message == (
+            f'⚠️ <a href="{url}">{instrument}</a> has quality warnings {expected}:'
+            " estimates for these ages were poor on held-out Wordbank children, or"
+            " rest on few children."
+        )
+
+
+def test_save_without_instrument_warns_nothing(
+    experiment_admin, experiment_factory, rf, user
+):
+    """Experiments without a CDI get no quality message."""
+    request = rf.post("/")
+    request.user = user
+    request._messages = MagicMock()
+
+    experiment_admin.save_related(
+        request, MagicMock(instance=experiment_factory()), formsets=[], change=True
+    )
+
+    request._messages.add.assert_not_called()
 
 
 def test_experiment_page_cannot_add_change_or_delete_instruments(rf, admin_user):

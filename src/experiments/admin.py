@@ -1,12 +1,17 @@
 """Admin configuration for the experiments application."""
 
+import csv
+from collections import defaultdict
+
 from django.conf import settings
 from django.contrib import admin, messages
-from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, PermissionDenied, ValidationError
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.forms import BaseInlineFormSet, ModelForm, Script, Textarea
-from django.urls import reverse
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.urls import path, reverse
 from django.utils import timezone
 from django.utils.html import format_html, format_html_join
 
@@ -40,6 +45,25 @@ from .models import (
 
 # Recording options that include eye-tracking
 EYE_RECORDING_OPTIONS = (Experiment.EYE, Experiment.ALL)
+
+
+def age_ranges(ages: list[int]) -> str:
+    """Write sorted ages as ranges, e.g. ``[22, 24, 25, 26]`` as ``"22, 24-26"``.
+
+    Args:
+        ages: Ages in months, youngest first.
+
+    Returns:
+        The ages, with runs of consecutive months joined by a hyphen.
+
+    """
+    runs = []
+    for age in ages:
+        if runs and age == runs[-1][1] + 1:
+            runs[-1][1] = age
+        else:
+            runs.append([age, age])
+    return ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in runs)
 
 
 def eye_off_text(dwell: int, ags: int, cals: int, past: bool = False) -> str:
@@ -105,8 +129,8 @@ CDI_HELP_TEXT = " ".join(
         " instrument's ages (shown on the instrument page). <br />",
         '- Use the "sex" type for the sex field. The first option must'
         ' represent "female" and the second option must represent "male". <br />',
-        "- ⚠️ marks instruments with quality warnings at this test length."
-        " See the instrument page for details. <br />",
+        "- After saving, a warning lists the participant ages with poor estimates"
+        " at this test length, if any. See the instrument page for details. <br />",
     ]
 )
 
@@ -641,7 +665,7 @@ class InstrumentAdmin(admin.ModelAdmin):
         "created_on",
     )
     actions = ("recalibrate",)
-    QUALITY_LENGTHS = (10, 25, 50)
+    QUALITY_LENGTHS = (5, 10, 25, 50, 75, 100)
     DETAILS = (
         "status",
         "calibration_progress",
@@ -699,49 +723,112 @@ class InstrumentAdmin(admin.ModelAdmin):
 
     @admin.display(description="Held-out quality")
     def quality_table(self, obj):
-        """Accuracy on held-out children by test length and age, sexes pooled."""
-        lengths = sorted(
-            {
-                n
-                for n in (*self.QUALITY_LENGTHS, obj.max_length)
-                if n and n <= obj.max_length
-            }
-        )
+        """Accuracy on held-out children by age, sexes pooled.
+
+        One collapsed section per standard test length, its summary giving the
+        all-ages r and RMSE and the warned ages; a link opens every row as text.
+        """
         rows = obj.instrumentquality_set.filter(
-            length__in=lengths, sex__isnull=True
+            length__in=self.QUALITY_LENGTHS, sex__isnull=True
         ).order_by("length", "age")
         if not rows:
             return "Not calibrated yet."
+        by_length = defaultdict(list)
+        for row in rows:
+            by_length[row.length].append(row)
+
+        def r_text(row):
+            return "-" if row.r is None else f"{row.r:.2f}"
+
+        def summary(length, group):
+            parts = []
+            pooled = next((row for row in group if row.age is None), None)
+            if pooled:
+                parts += [f"r {r_text(pooled)}", f"RMSE {pooled.rmse:.0f}"]
+            warned = obj.warned_ages(length)
+            if warned:
+                parts.append(f"⚠️ ages {age_ranges(warned)}")
+            return (
+                f"{length} items: {' · '.join(parts)}" if parts else f"{length} items"
+            )
 
         def cell(row):
-            r = "-" if row.r is None else f"{row.r:.2f}"
             return (
-                f"{row.length} items",
                 "all" if row.age is None else f"{row.age} months",
                 row.n,
-                r,
+                r_text(row),
                 f"{row.rmse:.0f}",
                 f"{row.age_only_rmse:.0f}",
                 "⚠️" if row.warning else "",
             )
 
-        return format_html(
-            "{}<p>⚠️: r below .9, or RMSE at least 80% of the RMSE of the"
-            " age-and-sex mean (guessing each child's score as the mean score of the"
-            " training children of the same age and sex).</p>",
-            self._table(
-                (
-                    "Test",
-                    "Age",
-                    "Children",
-                    "r",
-                    "RMSE",
-                    "RMSE of age-and-sex mean",
-                    "",
-                ),
-                (cell(r) for r in rows),
+        headers = ("Age", "Children", "r", "RMSE", "RMSE of age-and-sex mean", "")
+        sections = format_html_join(
+            "",
+            "<details><summary>{}</summary>{}</details>",
+            (
+                (summary(length, group), self._table(headers, map(cell, group)))
+                for length, group in by_length.items()
             ),
         )
+        url = reverse("admin:experiments_instrument_quality", args=(obj.pk,))
+        return format_html(
+            "{}<p style='margin-top: 1em'>⚠️: r below .9, or RMSE at least 80% of the"
+            " RMSE of the age-and-sex mean (guessing each child's score as the mean"
+            " score of the training children of the same age and sex), or a"
+            " calibration cell with few children.</p><p style='margin-top: 1em'>See"
+            ' also: <a href="{}">All test lengths and sexes (CSV)</a>.</p>',
+            sections,
+            url,
+        )
+
+    def get_urls(self):
+        """Add the full quality page."""
+        return [
+            path(
+                "<path:object_id>/quality/",
+                self.admin_site.admin_view(self.quality_view),
+                name="experiments_instrument_quality",
+            ),
+            *super().get_urls(),
+        ]
+
+    def quality_view(self, request, object_id):
+        """Show every held-out quality row as CSV text, to read in the browser."""
+        instrument = get_object_or_404(Instrument, pk=object_id)
+        if not self.has_view_permission(request, instrument):
+            raise PermissionDenied
+        response = HttpResponse(content_type="text/plain; charset=utf-8")
+        writer = csv.writer(response)
+        writer.writerow(
+            (
+                "length",
+                "sex",
+                "age",
+                "children",
+                "r",
+                "rmse",
+                "age_and_sex_mean_rmse",
+                "warning",
+            )
+        )
+        rows = instrument.instrumentquality_set.order_by(
+            "length", F("sex").asc(nulls_first=True), F("age").asc(nulls_first=True)
+        )
+        for row in rows:
+            writer.writerow(
+                (
+                    row.length,
+                    row.sex or "all",
+                    "all" if row.age is None else row.age,
+                    row.n,
+                    "" if row.r is None else f"{row.r:.3f}",
+                    f"{row.rmse:.1f}",
+                    f"{row.age_only_rmse:.1f}",
+                    int(row.warning),
+                )
+            )
+        return response
 
     _CELL_STYLE = "border: 1px solid #ccc; padding: 2px 8px"
 
@@ -1001,6 +1088,39 @@ class ExperimentAdmin(
             and obj.recording_option not in EYE_RECORDING_OPTIONS
         ):
             self._clear_eye_tracking(request, obj)
+
+    def save_related(self, request, form, formsets, change):
+        """Save the inlines, then warn about the CDI's quality for this experiment."""
+        super().save_related(request, form, formsets, change)
+        self._warn_cdi_quality(request, form.instance)
+
+    def _warn_cdi_quality(self, request, experiment):
+        """Name the allowed ages with poor estimates at the experiment's length."""
+        instrument = experiment.instrument
+        if not instrument:
+            return
+        question = experiment.question_set.filter(question_type=Question.AGE).first()
+        ages = None
+        if question and question.choices:  # "min, max" in months
+            low, high = (int(value) for value in question.choices.split(","))
+            ages = range(low, high + 1)
+        warned = instrument.warned_ages(experiment.num_words, ages)
+        if not warned:
+            return
+        url = reverse("admin:experiments_instrument_change", args=(instrument.pk,))
+        self.message_user(
+            request,
+            format_html(
+                '⚠️ <a href="{}">{}</a> has quality warnings at {} items for ages {}'
+                " months: estimates for these ages were poor on held-out Wordbank"
+                " children, or rest on few children.",
+                url,
+                instrument,
+                experiment.num_words,
+                age_ranges(warned),
+            ),
+            messages.WARNING,
+        )
 
     def _clear_eye_tracking(self, request, experiment):
         """Clear dwell checks and reset calibration/attention getter trials."""

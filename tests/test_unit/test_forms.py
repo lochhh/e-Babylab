@@ -747,44 +747,6 @@ class TestExperimentFormInstrument:
         assert choices[other.pk].endswith("up to 10 items")
 
     @pytest.mark.parametrize(
-        ("warned_length", "num_words", "marked"),
-        [(25, 25, True), (10, 25, False), (10, 10, True)],
-        ids=["warned-at-default", "warned-elsewhere", "warned-at-own-length"],
-    )
-    def test_marks_instruments_with_warnings_at_the_test_length(
-        self,
-        instrument_row_factory,
-        experiment_factory,
-        warned_length,
-        num_words,
-        marked,
-    ):
-        """Instruments with a warning at the experiment's test length get a ⚠️."""
-        from experiments.models import InstrumentQuality
-
-        instrument = instrument_row_factory(max_length=50)
-        InstrumentQuality.objects.create(
-            instrument=instrument,
-            length=warned_length,
-            age=22,
-            n=10,
-            r=0.5,
-            rmse=90,
-            age_only_rmse=100,
-            warning=True,
-        )
-        experiment = experiment_factory()
-        experiment.num_words = num_words
-        experiment.save()
-
-        label = self._choices(exp_forms.ExperimentForm(instance=experiment))[
-            instrument.pk
-        ]
-
-        assert label.startswith("⚠️ ") is marked
-        assert str(instrument) in label
-
-    @pytest.mark.parametrize(
         ("num_words", "valid"),
         [(4, False), (5, True), (10, True), (11, False)],
         ids=["below-5", "5", "max-length", "above-max-length"],

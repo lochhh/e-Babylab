@@ -143,13 +143,25 @@ class Instrument(models.Model):
             and timezone.now() - beat > self.HEARTBEAT_TIMEOUT
         )
 
-    def warned_lengths(self) -> set[int]:
-        """Test lengths with a quality warning or a flagged calibration cell."""
-        quality = self.instrumentquality_set.filter(warning=True)
-        flagged = self.instrumentcalibration_set.exclude(flags="")
-        return set(quality.values_list("length", flat=True)) | set(
-            flagged.values_list("length", flat=True)
+    def warned_ages(self, length: int, ages: range | None = None) -> list[int]:
+        """Ages with a quality warning or a flagged calibration cell at a test length.
+
+        Args:
+            length: The test length.
+            ages: Only report ages in this range; ``None`` for all ages.
+
+        Returns:
+            The warned ages, youngest first.
+
+        """
+        quality = self.instrumentquality_set.filter(
+            length=length, warning=True, age__isnull=False
         )
+        flagged = self.instrumentcalibration_set.filter(length=length).exclude(flags="")
+        warned = set(quality.values_list("age", flat=True)) | set(
+            flagged.values_list("age", flat=True)
+        )
+        return sorted(age for age in warned if ages is None or age in ages)
 
 
 class InstrumentCalibration(models.Model):
