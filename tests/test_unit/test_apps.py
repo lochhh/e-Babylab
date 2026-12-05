@@ -73,3 +73,106 @@ class TestFileIconUrlPatch:
             mock_ctx.return_value = {"icon_url": "/static/icon.svg"}
             _call_tag(fake_file)
         assert fake_file._file_icon_url_safe_cache == "/static/icon.svg"
+
+
+def _send_post_migrate(plan=()):
+    from django.apps import apps
+    from django.db.models.signals import post_migrate
+
+    post_migrate.send(
+        sender=apps.get_app_config("experiments"),
+        app_config=apps.get_app_config("experiments"),
+        verbosity=0,
+        interactive=False,
+        using="default",
+        apps=apps,
+        plan=list(plan),
+    )
+
+
+@pytest.mark.django_db
+def test_post_migrate_requeues_outdated_and_stopped_calibrations(
+    monkeypatch, instrument_row_factory
+):
+    """After migrate, outdated calibrations and runs whose worker stopped are queued.
+
+    A failed first calibration isn't retried on every deploy, and a second migrate
+    doesn't queue the same instruments again.
+    """
+    import datetime
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from experiments.cdi import calibration, cat
+    from experiments.models import Instrument
+
+    minutes_ago = timezone.now() - datetime.timedelta(minutes=10)
+    outdated = instrument_row_factory(method_revision=cat.METHOD_REVISION - 1)
+    failed_old = instrument_row_factory(
+        status=Instrument.FAILED, method_revision=cat.METHOD_REVISION - 1
+    )
+    stopped = instrument_row_factory(
+        status=Instrument.CALIBRATING,
+        method_revision=None,
+        calibration_heartbeat=minutes_ago,
+    )
+    instrument_row_factory()  # current
+    instrument_row_factory(
+        status=Instrument.CALIBRATING,
+        method_revision=None,
+        calibration_heartbeat=timezone.now(),
+    )  # running
+    instrument_row_factory(
+        status=Instrument.CALIBRATING, method_revision=None
+    )  # queued, waiting for a worker
+    instrument_row_factory(status=Instrument.FAILED, method_revision=None)
+    instrument_row_factory(
+        status=Instrument.FAILED, method_revision=cat.METHOD_REVISION
+    )
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+
+    _send_post_migrate()
+    _send_post_migrate()
+
+    assert sorted(queued) == sorted([outdated.pk, failed_old.pk, stopped.pk])
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("situation", ["rolling-back", "behind-latest"])
+def test_post_migrate_does_nothing_unless_migrated_to_the_latest(
+    monkeypatch, instrument_row_factory, situation
+):
+    """Rolling back, or stopping short of the latest migration, queues nothing.
+
+    The current Instrument model may not match the tables then.
+    """
+    from types import SimpleNamespace
+
+    from django.db.migrations.executor import MigrationExecutor
+
+    from experiments.cdi import calibration, cat
+
+    instrument_row_factory(method_revision=cat.METHOD_REVISION - 1)
+    queued = []
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=queued.append)
+    )
+    plan = []
+    if situation == "rolling-back":
+        from django.db.migrations import Migration
+
+        plan = [
+            (Migration("0023_remove_legacy_instrument_fields", "experiments"), True)
+        ]
+    else:
+        monkeypatch.setattr(
+            MigrationExecutor, "migration_plan", lambda self, targets: [object()]
+        )
+
+    _send_post_migrate(plan)
+
+    assert queued == []

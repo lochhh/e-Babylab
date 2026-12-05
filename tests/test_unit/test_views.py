@@ -364,6 +364,24 @@ class TestExperimentImport:
         assert "/admin/experiments/experiment" in response["Location"]
         mock_import.assert_called_once()
 
+    def test_import_warnings_are_shown(self, client, mocker):
+        """Warnings returned by the import are shown as messages."""
+        from django.contrib.messages import get_messages
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        mocker.patch(
+            "experiments.views.import_from_zip", return_value=["Choose an instrument."]
+        )
+        file_obj = SimpleUploadedFile("exp.zip", b"PK", content_type="application/zip")
+
+        response = client.post(
+            reverse("experiments:experimentImport"), {"import_file": file_obj}
+        )
+
+        assert [str(m) for m in get_messages(response.wsgi_request)] == [
+            "Choose an instrument."
+        ]
+
 
 # ---------------------------------------------------------------------------
 # informationPage
@@ -567,11 +585,11 @@ class TestSubjectFormSubmit:
         assert "run" in location
 
     def test_valid_form_captcha_success_with_instrument_redirects_to_cdi(
-        self, client, experiment_factory, instrument_factory, mocker
+        self, client, experiment_factory, instrument_row_factory, mocker
     ):
         """Verify a valid submission with an instrument redirects to the CDI page."""
         exp = _simple_experiment(experiment_factory)
-        exp.instrument = instrument_factory()
+        exp.instrument = instrument_row_factory()
         exp.save()
         mock_post = mocker.patch("experiments.captcha.requests.post")
         mock_post.return_value.json.return_value = {"success": True}

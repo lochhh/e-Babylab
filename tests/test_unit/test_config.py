@@ -56,6 +56,24 @@ class TestSettings:
             monkeypatch.delenv("DJANGO_ENV", raising=False)
             importlib.reload(s)
 
+    def test_tasks_use_the_database_backend(self):
+        """Background tasks are queued in the database and run by db_worker."""
+        import config.settings as s
+
+        assert "django_tasks_db" in s.INSTALLED_APPS
+        assert s.TASKS["default"]["BACKEND"] == "django_tasks_db.DatabaseBackend"
+
+    def test_tests_run_tasks_immediately(self, settings):
+        """The test session swaps in the immediate backend, so no worker is needed."""
+        from django.tasks import task_backends
+        from django.tasks.backends.immediate import ImmediateBackend
+
+        assert (
+            settings.TASKS["default"]["BACKEND"]
+            == "django.tasks.backends.immediate.ImmediateBackend"
+        )
+        assert isinstance(task_backends["default"], ImmediateBackend)
+
     def test_secret_key_is_non_empty_string(self):
         """SECRET_KEY is always a non-empty string (env var or default)."""
         import config.settings as s
@@ -119,18 +137,29 @@ class TestCustomIndexDashboard:
     """Tests for the Grappelli CustomIndexDashboard configuration."""
 
     def test_init_with_context_appends_correct_modules(self):
-        """init_with_context appends four dashboard modules in the expected order."""
+        """init_with_context appends the dashboard modules in the expected order."""
         from grappelli.dashboard import modules
 
         from config.dashboard import CustomIndexDashboard
 
         dashboard = CustomIndexDashboard()
         dashboard.init_with_context(None)
-        assert len(dashboard.children) == 4
+        assert len(dashboard.children) == 5
         assert isinstance(dashboard.children[0], modules.RecentActions)
-        assert isinstance(dashboard.children[1], modules.ModelList)
-        assert isinstance(dashboard.children[2], modules.ModelList)
-        assert isinstance(dashboard.children[3], modules.ModelList)
+        for child in dashboard.children[1:]:
+            assert isinstance(child, modules.ModelList)
+
+    def test_calibration_runs_have_their_own_group(self):
+        """Calibration runs are under "Background tasks", not "Experiments"."""
+        from config.dashboard import CustomIndexDashboard
+
+        dashboard = CustomIndexDashboard()
+        dashboard.init_with_context(None)
+        groups = {child.title: child for child in dashboard.children[1:]}
+
+        assert "background_tasks.*" in groups["Experiments"].exclude
+        assert "django_tasks_db.*" in groups["Experiments"].exclude
+        assert list(groups["Background tasks"].models) == ["background_tasks.*"]
 
 
 # ---------------------------------------------------------------------------

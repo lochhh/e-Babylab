@@ -1,6 +1,43 @@
 """Experiments app metadata and configuration."""
 
 from django.apps import AppConfig
+from django.db import DEFAULT_DB_ALIAS, connections
+from django.db.migrations.executor import MigrationExecutor
+from django.db.models.signals import post_migrate
+
+
+def _at_latest_migration(using, plan):
+    """Whether this migrate ran forwards and left the experiments app fully migrated."""
+    if any(backwards for _, backwards in plan or ()):
+        return False
+    executor = MigrationExecutor(connections[using])
+    return not executor.migration_plan(executor.loader.graph.leaf_nodes("experiments"))
+
+
+def requeue_outdated_calibrations(sender, using=DEFAULT_DB_ALIAS, plan=None, **kwargs):
+    """Queue calibration of outdated instruments and of runs whose worker stopped.
+
+    Runs after ``migrate``, which every deploy runs, so a scoring change reaches every
+    stored instrument. A failed calibration is retried only if the method revision
+    has changed since, so a broken package isn't recalibrated on every deploy.
+    Does nothing after a rollback or a partial migrate, when the tables may not match
+    the current models.
+    """
+    if not _at_latest_migration(using, plan):
+        return
+    from .cdi import calibration, cat
+    from .models import Instrument
+
+    for instrument in Instrument.objects.using(using):
+        if instrument.status == Instrument.FAILED:
+            retry = (
+                instrument.method_revision is not None
+                and instrument.method_revision < cat.METHOD_REVISION
+            )
+        else:
+            retry = instrument.needs_calibration()
+        if retry:
+            calibration.queue_calibration(instrument)
 
 
 class ExperimentsConfig(AppConfig):
@@ -9,7 +46,9 @@ class ExperimentsConfig(AppConfig):
     name = "experiments"
 
     def ready(self):
-        """Patch filer's file_icon_url to strip erroneous escapejs from the icon URL.
+        """Connect the recalibration hook and patch filer's file_icon_url.
+
+        Filer's file_icon_url gets an erroneous escapejs stripped from the icon URL.
 
         Django's escapejs converts '-' to r'-'; browsers then treat the backslash
         as a path separator, producing 'file/u002Dunknown.svg' (404) instead of
@@ -30,3 +69,4 @@ class ExperimentsConfig(AppConfig):
             return file._file_icon_url_safe_cache
 
         _filer_tags.register.simple_tag(file_icon_url)
+        post_migrate.connect(requeue_outdated_calibrations, sender=self)

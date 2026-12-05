@@ -1,0 +1,45 @@
+name: Test CDI builder
+
+# The R builder script is rarely changed, so this only runs when it or its test changes,
+# or by hand (e.g. to check that new R package releases haven't broken it).
+on:
+  push:
+    branches: [ '**' ]
+    paths:
+      - src/experiments/static/experiments/build_cdi_instrument.R
+      - tests/r/**
+      - .github/workflows/test-r.yaml
+  pull_request:
+    paths:
+      - src/experiments/static/experiments/build_cdi_instrument.R
+      - tests/r/**
+      - .github/workflows/test-r.yaml
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test-r:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: r-lib/actions/setup-r@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@f9a764fea8d5c63df6ef9a5c7795bf7deb5d7e05 # v2.14.0
+        with:
+          packages: |
+            any::dplyr
+            any::tidyr
+            any::readr
+            any::mirt
+            any::jsonlite
+            any::zip
+            any::openssl
+
+      - name: Run builder tests
+        run: Rscript tests/r/test_build_cdi_instrument.R

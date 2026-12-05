@@ -1,5 +1,6 @@
 """Data models for the experiments application."""
 
+import datetime
 import os
 import random
 import uuid
@@ -13,11 +14,13 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import Q
 from django.dispatch import receiver
+from django.utils import timezone
 from django.utils.safestring import mark_safe
 from filer.fields.file import FilerFileField
 from filer.fields.image import FilerImageField
 from tinymce import models as tinymce_models
 
+from .cdi import cat
 from .gaze import Cell
 from .template_defaults import (
     browser_check_page_content,
@@ -51,151 +54,151 @@ def _validate_file_extension(filer_file, allowed_extensions, field_name, errors)
 
 
 class Instrument(models.Model):
-    """A CDI instrument definition, holding the word list and parameter files."""
+    """A CDI instrument: one uploaded package (``.cdi.zip``) and its calibration.
 
-    instr_name = models.CharField("instrument name", max_length=200)
-    words_list = FilerFileField(
-        null=True,
-        blank=False,
-        related_name="instrument_words_list",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
+    Instruments are never edited in place: a new build of the same CDI is a new row.
+    """
+
+    CALIBRATING = "calibrating"
+    READY = "ready"
+    FAILED = "failed"
+    STATUSES = ((CALIBRATING, "calibrating"), (READY, "ready"), (FAILED, "failed"))
+    MEASURES = (("production", "production"), ("comprehension", "comprehension"))
+    # A running calibration updates its heartbeat every few seconds; one this old
+    # means its worker stopped.
+    HEARTBEAT_TIMEOUT = datetime.timedelta(minutes=5)
+
+    package = models.FileField(upload_to="instruments/", blank=True)
+    created_on = models.DateTimeField("date created", auto_now_add=True)
+    language = models.CharField(max_length=100, blank=True)
+    form = models.CharField(max_length=2, blank=True)
+    measure = models.CharField(max_length=13, choices=MEASURES, blank=True)
+    n_words = models.PositiveIntegerField("words", null=True, blank=True)
+    age_min = models.PositiveSmallIntegerField("youngest age", null=True, blank=True)
+    age_max = models.PositiveSmallIntegerField("oldest age", null=True, blank=True)
+    wordbank_retrieved = models.DateField(
+        "Wordbank data retrieved", null=True, blank=True
     )
-    irt_params = FilerFileField(
-        verbose_name="IRT parameters",
-        null=True,
-        blank=False,
-        related_name="instrument_irt_params",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
+    n_children = models.PositiveIntegerField("Wordbank children", null=True, blank=True)
+    script_version = models.CharField(max_length=20, blank=True)
+    data_hash = models.CharField(max_length=64, blank=True)
+    split_seed = models.IntegerField(null=True, blank=True)
+    max_length = models.PositiveSmallIntegerField(
+        "longest calibrated test", null=True, blank=True
     )
-    f_lm_np_mean = FilerFileField(
-        verbose_name="NP: M (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_np_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_np_sd = FilerFileField(
-        verbose_name="NP: SD (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_np_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_p_mean = FilerFileField(
-        verbose_name="P: M (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_p_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_lm_p_sd = FilerFileField(
-        verbose_name="P: SD (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_lm_p_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_bmin = FilerFileField(
-        verbose_name="BMin (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_bmin",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    f_slope = FilerFileField(
-        verbose_name="Slope (female)",
-        null=True,
-        blank=False,
-        related_name="instrument_f_slope",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_np_mean = FilerFileField(
-        verbose_name="NP: M (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_np_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_np_sd = FilerFileField(
-        verbose_name="NP: SD (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_np_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_p_mean = FilerFileField(
-        verbose_name="P: M (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_p_mean",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_lm_p_sd = FilerFileField(
-        verbose_name="P: SD (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_lm_p_sd",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_bmin = FilerFileField(
-        verbose_name="BMin (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_bmin",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
-    )
-    m_slope = FilerFileField(
-        verbose_name="Slope (male)",
-        null=True,
-        blank=False,
-        related_name="instrument_m_slope",
-        on_delete=models.SET_NULL,
-        help_text="Only .csv files are supported.",
+    status = models.CharField(max_length=11, choices=STATUSES, default=CALIBRATING)
+    calibration_queued = models.DateTimeField(null=True, blank=True)
+    # Set by the worker while it calibrates; empty while the run waits for a worker.
+    calibration_heartbeat = models.DateTimeField(null=True, blank=True)
+    calibration_done = models.PositiveIntegerField(null=True, blank=True)
+    calibration_total = models.PositiveIntegerField(null=True, blank=True)
+    error = models.TextField(blank=True)
+    method_revision = models.PositiveIntegerField(
+        "calibrated with method revision", null=True, blank=True
     )
 
-    _CSV_FILE_FIELDS: ClassVar[list[str]] = [
-        "words_list",
-        "irt_params",
-        "f_lm_np_mean",
-        "f_lm_np_sd",
-        "f_lm_p_mean",
-        "f_lm_p_sd",
-        "f_bmin",
-        "f_slope",
-        "m_lm_np_mean",
-        "m_lm_np_sd",
-        "m_lm_p_mean",
-        "m_lm_p_sd",
-        "m_bmin",
-        "m_slope",
-    ]
+    class Meta:
+        """One row per build of an instrument."""
 
-    def clean(self):
-        """Validate that all file fields reference .csv files."""
-        errors = {}
-        for field_name in self._CSV_FILE_FIELDS:
-            _validate_file_extension(
-                getattr(self, field_name), {".csv"}, field_name, errors
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["language", "form", "measure", "data_hash", "script_version"],
+                name="unique_instrument_build",
             )
-        if errors:
-            raise ValidationError(errors)
+        ]
 
     def __str__(self):
-        """Return the name of the Instrument."""
-        return self.instr_name
+        """Return e.g. "Norwegian WS production · Wordbank 2026-11-27"."""
+        return (
+            f"{self.language} {self.form} {self.measure}"
+            f" · Wordbank {self.wordbank_retrieved:%Y-%m-%d}"
+        )
+
+    def needs_calibration(self, max_length: int | None = None) -> bool:
+        """Whether re-running the calibration would change anything.
+
+        Args:
+            max_length: A requested longest test length, if extending.
+
+        Returns:
+            True if the last run failed, the stored calibration is from another method
+            revision, or ``max_length`` exceeds the calibrated length. While
+            calibrating, True only if the worker has stopped.
+
+        """
+        if self.status == self.CALIBRATING:
+            return self.worker_stopped()
+        return (
+            self.status == self.FAILED
+            or self.method_revision != cat.METHOD_REVISION
+            or (max_length or 0) > (self.max_length or 0)
+        )
+
+    def worker_stopped(self) -> bool:
+        """Whether a started calibration's heartbeat is older than the timeout."""
+        beat = self.calibration_heartbeat
+        return (
+            self.status == self.CALIBRATING
+            and beat is not None
+            and timezone.now() - beat > self.HEARTBEAT_TIMEOUT
+        )
+
+    def warned_ages(self, length: int, ages: range | None = None) -> list[int]:
+        """Ages with a quality warning or a flagged calibration cell at a test length.
+
+        Args:
+            length: The test length.
+            ages: Only report ages in this range; ``None`` for all ages.
+
+        Returns:
+            The warned ages, youngest first.
+
+        """
+        quality = self.instrumentquality_set.filter(
+            length=length, warning=True, age__isnull=False
+        )
+        flagged = self.instrumentcalibration_set.filter(length=length).exclude(flags="")
+        warned = set(quality.values_list("age", flat=True)) | set(
+            flagged.values_list("age", flat=True)
+        )
+        return sorted(age for age in warned if ages is None or age in ages)
+
+
+class InstrumentCalibration(models.Model):
+    """The calibration line for one instrument, test length, sex and age."""
+
+    instrument = models.ForeignKey(Instrument, on_delete=models.CASCADE)
+    length = models.PositiveSmallIntegerField()
+    sex = models.CharField(max_length=6)
+    age = models.PositiveSmallIntegerField()
+    alpha = models.FloatField()
+    beta = models.FloatField()
+    n = models.PositiveIntegerField()
+    flags = models.CharField(max_length=50, blank=True)
+
+    class Meta:
+        """One line per cell."""
+
+        constraints: ClassVar = [
+            models.UniqueConstraint(
+                fields=["instrument", "length", "sex", "age"],
+                name="unique_calibration_cell",
+            )
+        ]
+
+
+class InstrumentQuality(models.Model):
+    """Held-out accuracy for one test length; ``sex``/``age`` None means pooled."""
+
+    instrument = models.ForeignKey(Instrument, on_delete=models.CASCADE)
+    length = models.PositiveSmallIntegerField()
+    sex = models.CharField(max_length=6, null=True, blank=True)
+    age = models.PositiveSmallIntegerField(null=True, blank=True)
+    n = models.PositiveIntegerField()
+    r = models.FloatField(null=True, blank=True)
+    rmse = models.FloatField()
+    age_only_rmse = models.FloatField()
+    warning = models.BooleanField(default=False)
 
 
 class Experiment(models.Model):
@@ -324,17 +327,7 @@ class Experiment(models.Model):
 
     # CDI
     instrument = models.ForeignKey(
-        Instrument, on_delete=models.SET_NULL, null=True, blank=True
-    )
-    COMP = "COMP"
-    PROD = "PROD"
-
-    ASSESSMENT_TYPES = (
-        (COMP, "Comprehension"),
-        (PROD, "Production"),
-    )
-    assess_type = models.CharField(
-        "assessment type", max_length=4, choices=ASSESSMENT_TYPES, default=COMP
+        Instrument, on_delete=models.PROTECT, null=True, blank=True
     )
     num_words = models.IntegerField("vocabulary checklist length", default=25)
     typical_dev = models.BooleanField(
@@ -829,7 +822,16 @@ class SubjectData(models.Model):
     # id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     id = models.CharField("Unique ID", primary_key=True, max_length=36)
     participant_id = models.IntegerField("Participant Number", blank=True, null=True)
-    cdi_estimate = models.FloatField(null=True, blank=True, default=None)
+    cdi_estimate = models.FloatField(
+        "Babylex CDI estimate", null=True, blank=True, default=None
+    )
+    cdi_theta_estimate = models.FloatField(
+        "Theta-based CDI estimate", null=True, blank=True, default=None
+    )
+    cdi_irt_theta = models.FloatField(
+        "CDI IRT theta", null=True, blank=True, default=None
+    )
+    cdi_flags = models.CharField("CDI flags", max_length=200, blank=True)
     experiment = models.ForeignKey(Experiment, on_delete=models.PROTECT)
     listitem = models.ForeignKey(
         ListItem, on_delete=models.PROTECT, blank=True, null=True
@@ -1101,4 +1103,5 @@ class CdiResult(models.Model):
 
     subject = models.ForeignKey(SubjectData, on_delete=models.CASCADE)
     given_label = models.CharField("item", blank=True, null=True, max_length=255)
+    word_id = models.IntegerField("Wordbank item id", null=True, blank=True)
     response = models.BooleanField(blank=True, null=True)

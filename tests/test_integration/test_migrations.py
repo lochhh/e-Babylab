@@ -70,3 +70,36 @@ def test_trial_type_becomes_calibration_flag_on_reverse(
 
     migrated = apps.get_model("experiments", "TrialItem").objects.get(pk=trial.pk)
     assert migrated.is_calibration is is_calibration
+
+
+BEFORE_LEGACY_DROP = ("experiments", "0021_cdi_package")
+LEGACY_DROP = ("experiments", "0022_drop_legacy_instruments")
+
+
+def test_legacy_instruments_are_dropped_and_experiments_kept(migrator):
+    """0022 removes 14-file instruments; their experiments and estimates stay."""
+    apps = migrator(BEFORE_LEGACY_DROP)
+    user = apps.get_model("auth", "User").objects.create(username="legacy")
+    legacy = apps.get_model("experiments", "Instrument").objects.create(
+        instr_name="norwegian-ws-prod"
+    )
+    experiment = apps.get_model("experiments", "Experiment").objects.create(
+        exp_name="old study", user=user, instrument=legacy
+    )
+    subject = apps.get_model("experiments", "SubjectData").objects.create(
+        id="11111111-1111-1111-1111-111111111111",
+        experiment=experiment,
+        cdi_estimate=123.4,
+    )
+
+    apps = migrator(LEGACY_DROP)
+
+    assert (
+        not apps.get_model("experiments", "Instrument")
+        .objects.filter(pk=legacy.pk)
+        .exists()
+    )
+    kept = apps.get_model("experiments", "Experiment").objects.get(pk=experiment.pk)
+    assert kept.instrument_id is None
+    estimate = apps.get_model("experiments", "SubjectData").objects.get(pk=subject.pk)
+    assert estimate.cdi_estimate == 123.4

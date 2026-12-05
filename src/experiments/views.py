@@ -8,6 +8,7 @@ import uuid
 from itertools import chain
 
 from django.conf import settings
+from django.contrib import messages
 from django.core.files.storage import FileSystemStorage
 from django.http import HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -87,10 +88,12 @@ def experiment_import(request):
         if form.is_valid():
             zip_data = request.FILES["import_file"].read()
             try:
-                import_from_zip(request, zip_data)
+                warnings = import_from_zip(request, zip_data)
             except ValueError as e:
                 form.add_error("import_file", str(e))
             else:
+                for warning in warnings:
+                    messages.warning(request, warning)
                 return redirect("/admin/experiments/experiment")
     else:
         form = ImportForm()

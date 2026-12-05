@@ -33,7 +33,7 @@ Inside `tests/data/`, there is a sample participant .xlsx file that is the outpu
 - "EyeTrackingData": contains gaze data recorded by WebGazer, each row corresponds to a gaze sample with trial number, time, x/y coordinates
 - "EyeTrackingValidation": contains WebGazer validation data
 
-For testing CDI Instruments, use the files in `tests/data/norwegian-ws-production` to create the `Instrument`.
+For testing CDI Instruments, use the `cdi_instrument` fixture: the small Norwegian WS production package in `tests/data/norwegian-ws-production-package/` (see its README), registered and calibrated for 5-10 items. `reference_runs.json` there pins the adaptive test's items and modes; regenerate it and bump `METHOD_REVISION` in `experiments/cdi/cat.py` together when a change moves them.
 
 ### JavaScript (Vitest + Playwright)
 Requires [Node.js](https://nodejs.org/).
