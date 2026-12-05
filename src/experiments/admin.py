@@ -55,7 +55,7 @@ def age_ranges(ages: list[int]) -> str:
         The ages, with runs of consecutive months joined by a hyphen.
 
     """
-    runs = []
+    runs: list[list[int]] = []  # [first, last] age of each run
     for age in ages:
         if runs and age == runs[-1][1] + 1:
             runs[-1][1] = age
