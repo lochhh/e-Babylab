@@ -318,10 +318,12 @@ class Reporter:
                 ]
             )
 
-            # Add webcam file to zip
-            self.zip_file.write(
-                os.path.join("webcam", result.webcam_file.name), result.webcam_file.name
-            )
+            # Add webcam file to zip; trials without a recording have none
+            if result.webcam_file:
+                self.zip_file.write(
+                    os.path.join("webcam", result.webcam_file.name),
+                    result.webcam_file.name,
+                )
 
         return pd.DataFrame(trial_data, columns=self.trial_columns)
 

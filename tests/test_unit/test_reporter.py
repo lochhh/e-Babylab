@@ -589,6 +589,14 @@ def test_create_subject_worksheet_cdi_results(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "webcam_file,expected_writes",
+    [
+        pytest.param("rec.webm", [(("webcam/rec.webm", "rec.webm"), {})], id="file"),
+        pytest.param(None, [], id="none"),
+        pytest.param("", [], id="empty"),
+    ],
+)
 def test_create_trial_worksheet_with_one_result(
     monkeypatch,
     tmp_path,
@@ -596,9 +604,11 @@ def test_create_trial_worksheet_with_one_result(
     outerblock_factory,
     blockitem_factory,
     trialitem_factory,
+    webcam_file,
+    expected_writes,
 ):
-    """create_trial_worksheet processes a TrialResult row and writes its webcam
-    file entry to the zip archive.
+    """create_trial_worksheet processes a TrialResult row and adds its recording,
+    if it has one, to the zip archive.
     """
     from django.core.files.base import ContentFile
     from filer.models.filemodels import File as FilerFile
@@ -616,14 +626,15 @@ def test_create_trial_worksheet_with_one_result(
     trialitem = trialitem_factory(blockitem=blockitem)
     trialitem.visual_file = _make_filer_file("test-image.png")
     trialitem.save()
-    TrialResult.objects.create(subject=subject, trialitem=trialitem, key_pressed="")
+    TrialResult.objects.create(
+        subject=subject, trialitem=trialitem, key_pressed="", webcam_file=webcam_file
+    )
 
     rep = make_reporter(monkeypatch, tmp_path, subject.experiment)
     df = rep.create_trial_worksheet(subject)
 
     assert isinstance(df, DummyDF)
-    # zip_file.write is called once per trial result for the webcam file
-    assert len(rep.zip_file.written) == 1
+    assert rep.zip_file.written == expected_writes
 
 
 @pytest.mark.parametrize(
