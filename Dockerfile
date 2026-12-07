@@ -30,6 +30,10 @@ COPY pyproject.toml /etc/pyproject.toml
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --no-install-project
 
+# Shown in the admin; publish.yaml passes `git describe --tags`
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 # Reset the entrypoint, don't invoke `uv`
 ENTRYPOINT []
 

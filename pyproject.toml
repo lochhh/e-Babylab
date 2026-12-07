@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=64", "setuptools-scm>=8"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "e-Babylab"
-version = "2.0.0a4"
+dynamic = ["version"]
 description = "An open-source browser-based tool for unmoderated online developmental studies"
 authors = [
 	{ name = "Chang Huan Lo" }
@@ -71,6 +71,10 @@ docs = [
 	"sphinxcontrib-mermaid",
 	"sphinxcontrib-youtube",
 ]
+
+[tool.setuptools_scm]
+# Docker builds have no git history
+fallback_version = "0.0.0"
 
 [tool.setuptools.packages.find]
 where = ["src"]

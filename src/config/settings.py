@@ -85,6 +85,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "config.context_processors.app_version",
             ],
         },
     },
@@ -182,6 +183,8 @@ USE_TZ = True
 
 GRAPPELLI_INDEX_DASHBOARD = "config.dashboard.CustomIndexDashboard"
 GRAPPELLI_ADMIN_TITLE = "e-Babylab"
+# Set at image build time from git tags; see Dockerfile
+APP_VERSION = os.getenv("APP_VERSION", "dev")
 
 # Tinymce editor config
 

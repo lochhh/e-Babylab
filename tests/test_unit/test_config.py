@@ -199,3 +199,16 @@ class TestProtectedServe:
 
         mock_serve.assert_called_once_with(request, "test.webm", "/path", False)
         assert result is mock_response
+
+
+# ---------------------------------------------------------------------------
+# config/context_processors.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.django_db
+def test_admin_shows_app_version(admin_client, settings):
+    """The admin footer shows the running version."""
+    settings.APP_VERSION = "v9.9.9"
+    response = admin_client.get("/admin/")
+    assert b"v9.9.9" in response.content

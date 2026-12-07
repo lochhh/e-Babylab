@@ -162,3 +162,8 @@
     </style>
 
 {% endblock %}
+
+{% block footer %}
+    {{ block.super }}
+    <div style="position: fixed; right: 8px; bottom: 4px; font-size: 10px; color: #999;">e-Babylab {{ APP_VERSION }}</div>
+{% endblock %}
