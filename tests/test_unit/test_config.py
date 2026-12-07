@@ -207,8 +207,17 @@ class TestProtectedServe:
 
 
 @pytest.mark.django_db
-def test_admin_shows_app_version(admin_client, settings):
-    """The admin footer shows the running version."""
+@pytest.mark.parametrize(
+    ("client_fixture", "url", "shown"),
+    [
+        ("admin_client", "/admin/", True),
+        ("admin_client", "/admin/auth/user/add/", True),
+        ("client", "/admin/login/", False),
+    ],
+)
+def test_admin_app_version(request, settings, client_fixture, url, shown):
+    """The admin header shows the running version, but only when logged in."""
     settings.APP_VERSION = "v9.9.9"
-    response = admin_client.get("/admin/")
-    assert b"v9.9.9" in response.content
+    response = request.getfixturevalue(client_fixture).get(url)
+    assert response.status_code == 200
+    assert (b"v9.9.9" in response.content) is shown

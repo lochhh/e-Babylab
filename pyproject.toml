@@ -76,6 +76,10 @@ docs = [
 # Docker builds have no git history
 fallback_version = "0.0.0"
 
+[tool.uv]
+# Rebuild the editable install when a new tag is created, so the version stays current
+cache-keys = [{ file = "pyproject.toml" }, { git = { commit = true, tags = true } }]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
