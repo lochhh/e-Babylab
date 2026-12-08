@@ -21,7 +21,7 @@ _SAMPLE_XLSX = (
     / "13_eye-tracking_test_20231006_4806daaa62534cab8d58fc441e442471.xlsx"
 )
 
-# Minimal calibration webgazer_data matching the sample xlsx:
+# Minimal calibration webgazer_data in the sample xlsx's format:
 #   [0]  - validation summary dict (includes "trial_type" dropped by the reporter)
 #   [1:] - individual gaze samples {t, x, y}
 _CALIBRATION_WEBGAZER_DATA = [
@@ -701,13 +701,6 @@ def test_create_webgazer_worksheet_skips_gaze_disabled(
     assert isinstance(validation, DummyDF)
 
 
-def _gaze_columns():
-    """Sample EyeTrackingData columns plus Trial Type after Trial Code."""
-    cols = _xlsx_sheet_columns(3)
-    cols.insert(cols.index("Trial Code") + 1, "Trial Type")
-    return cols
-
-
 def test_create_webgazer_worksheet_non_calibration_trial(
     monkeypatch,
     tmp_path,
@@ -747,7 +740,7 @@ def test_create_webgazer_worksheet_non_calibration_trial(
 
     webgazer, validation = rep.create_webgazer_worksheet(subject)
     assert isinstance(webgazer, pd.DataFrame)
-    assert list(webgazer.columns) == _gaze_columns()  # EyeTrackingData
+    assert list(webgazer.columns) == _xlsx_sheet_columns(3)  # EyeTrackingData
     assert isinstance(validation, pd.DataFrame)
 
 
@@ -795,7 +788,7 @@ def test_create_webgazer_worksheet_calibration_trial(
 
     webgazer, validation = rep.create_webgazer_worksheet(subject)
     assert isinstance(webgazer, pd.DataFrame)
-    assert list(webgazer.columns) == _gaze_columns()  # EyeTrackingData
+    assert list(webgazer.columns) == _xlsx_sheet_columns(3)  # EyeTrackingData
     assert isinstance(validation, pd.DataFrame)
     assert list(validation.columns) == _xlsx_sheet_columns(4)  # EyeTrackingValidation
 

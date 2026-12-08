@@ -1,12 +1,17 @@
 """The report a participant downloads matches the sample participant xlsx.
 
-The sample's Participant and Trials sheets are the expected output for participant
-13, rebuilt here with the fixture CDI instrument and the gaze data in the sample's
-eye-tracking sheets. Regenerate those sheets when the report changes.
+Every sheet of the sample is the expected output for participant 13, rebuilt here
+with the fixture CDI instrument and the gaze data stored for each trial in
+participant_13_webgazer_data.json. Regenerate the sheets when the report changes.
+
+The gaze data is cut from participant 13's real recording: one window of consecutive
+samples per trial, chosen to keep off-screen samples, moves between grid cells and
+(in calibration trials) gaps over the dwell cap, plus the first three validation
+rows of each calibration.
 """
 
-import collections
 import datetime
+import json
 import pathlib
 import re
 import xml.etree.ElementTree as ET
@@ -24,6 +29,7 @@ SAMPLE_XLSX = (
     / "data"
     / "13_eye-tracking_test_20231006_4806daaa62534cab8d58fc441e442471.xlsx"
 )
+WEBGAZER_DATA = SAMPLE_XLSX.with_name("participant_13_webgazer_data.json")
 NS = {"ss": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 MOUSE = "mouseX: 864 - mouseY: 670"
 # Outer block "Stimuli"; per trial: block, label, code, trial type, visual and audio
@@ -74,23 +80,6 @@ def _row_values(row, shared):
             "" if v is None else shared[int(v.text)] if c.get("t") == "s" else v.text
         )
     return [values.get(i, "") for i in range(max(values) + 1)]
-
-
-def _gaze_by_trial():
-    """Return the sample's gaze samples and calibration summaries by trial number."""
-    samples = collections.defaultdict(list)
-    for number, *_, t, x, y in (r[:6] for r in _sheet_rows(SAMPLE_XLSX, 3)[1:]):
-        samples[int(number)].append({"t": float(t), "x": int(x), "y": int(y)})
-    header, *rows = _sheet_rows(SAMPLE_XLSX, 4)
-    validation = collections.defaultdict(
-        lambda: {"trial_type": [], **{k: [] for k in header[3:]}}
-    )
-    for number, _, _, *values in rows:
-        summary = validation[int(number)]
-        summary["trial_type"].append("webgazer_calibrate")
-        for key, value in zip(header[3:], values, strict=True):
-            summary[key].append(float(value))
-    return samples, validation
 
 
 def _parse(value, approx=False):
@@ -173,7 +162,7 @@ def sample_participant(user, cdi_instrument, filer_file_factory):
         )
     estimate_cdi(subject.pk)
 
-    samples, validation = _gaze_by_trial()
+    webgazer_data = json.loads(WEBGAZER_DATA.read_text())
     outer = listitem.outerblockitem_set.create(outer_block_name="Stimuli", position=1)
     blocks = {}
     for number, trial_row in enumerate(TRIALS, 1):
@@ -206,11 +195,7 @@ def sample_participant(user, cdi_instrument, filer_file_factory):
             webcam_file="",
             resolution_w=1728,
             resolution_h=1117,
-            webgazer_data=(
-                [validation[number], *samples[number]]
-                if trial_type == "CAL"
-                else samples[number]
-            ),
+            webgazer_data=webgazer_data[str(number)],
         )
     return subject
 
@@ -241,6 +226,16 @@ def test_participant_sheet_matches_sample(report_xlsx):
 
 
 @pytest.mark.django_db
-def test_trials_sheet_matches_sample(report_xlsx):
-    """The Trials sheet matches the sample, header and every trial."""
-    _assert_rows_match(_sheet_rows(report_xlsx, 2), _sheet_rows(SAMPLE_XLSX, 2))
+@pytest.mark.parametrize(
+    "sheet_index",
+    [
+        pytest.param(2, id="Trials"),
+        pytest.param(3, id="EyeTrackingData"),
+        pytest.param(4, id="EyeTrackingValidation"),
+    ],
+)
+def test_sheet_matches_sample(report_xlsx, sheet_index):
+    """The sheet matches the sample, header and every row."""
+    _assert_rows_match(
+        _sheet_rows(report_xlsx, sheet_index), _sheet_rows(SAMPLE_XLSX, sheet_index)
+    )
