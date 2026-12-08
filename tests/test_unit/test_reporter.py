@@ -243,6 +243,25 @@ def test_create_subject_worksheet(
     assert "1. DOB" in df.data
 
 
+@pytest.mark.parametrize(
+    "width,height,expected",
+    [
+        pytest.param(1920, 1080, "16:9", id="landscape"),
+        pytest.param(1080, 1920, "9:16", id="portrait"),
+        pytest.param(1728, 1117, "1728:1117", id="coprime"),
+        pytest.param(0, 0, "0:0", id="unknown"),
+    ],
+)
+def test_create_subject_worksheet_aspect_ratio(
+    monkeypatch, tmp_path, subjectdata_factory, width, height, expected
+):
+    """Aspect Ratio reads width:height, reduced."""
+    subject = subjectdata_factory()
+    subject.resolution_w, subject.resolution_h = width, height
+    rep = make_reporter(monkeypatch, tmp_path, subject.experiment)
+    assert rep.create_subject_worksheet(subject).data["Aspect Ratio"] == expected
+
+
 def test_create_subject_worksheet_propagates_missing_answer(
     monkeypatch,
     tmp_path,

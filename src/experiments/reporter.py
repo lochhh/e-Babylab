@@ -167,7 +167,7 @@ class Reporter:
     def create_subject_worksheet(self, subject):
         """Create a dataframe per subject containing consent and subject form data."""
         gcd = math.gcd(subject.resolution_w, subject.resolution_h) or 1
-        aspect = f"{int(subject.resolution_h / gcd)}:{int(subject.resolution_w / gcd)}"
+        aspect = f"{subject.resolution_w // gcd}:{subject.resolution_h // gcd}"
         try:
             subject_data = {
                 "Report Date": datetime.datetime.now().strftime("%d.%m.%Y %H:%M:%S"),
