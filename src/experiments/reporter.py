@@ -332,7 +332,6 @@ class Reporter:
         trial_results, unique_trial_number = self._get_trial_results(subject)
         validation_frames = []
         webgazer_frames = []
-        logger.info(trial_results)
         for result in trial_results:
             # skip trials where gaze is not recorded
             if (not result.trialitem.record_gaze) or (not result.webgazer_data):
