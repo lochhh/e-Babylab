@@ -17,7 +17,7 @@ e-Babylab originally pre-generated the full ordered trial sequence on the server
 | CDI labels | Per-experiment CDI word labels; docs on how estimation differs from the papers (`cdi.md` §3) | Medium | Not started; before `v2.0.0b1` |
 | PR 3 | Stage 3: Response-contingent branching (`TrialBranchRule` with detour then carry on/repeat/skip-block, feedback trials, `is_success`, Mermaid chart split into list and block pages) | Medium | In progress (branch `response-branching`) → `v2.0.0a6` |
 | PR 2b | Stage 2: Interactive Reactflow admin editor for trial branching | Large — custom admin view + bundled JS | Deferred: after PR 3, ideally after PR 4 |
-| PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`: end the block early when habituation or success conditions are met) | Large | Not started |
+| PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`: end the block early when habituation or success conditions are met; look-away trial ending with a live JS gaze helper) | Large | Not started |
 | PR 5 | Stage 5: Gaze-triggered audio selection (looked-at / not-looked-at, chosen in the browser, per-cell audio) | Large | Not started |
 | PR 6 | Stage 6: Native text stimuli | Small — new field type, frontend rendering | Not started |
 | Maint. | Vitest 3 → 5; e2e waits for unit tests; SHA-pinned actions | Small | Merged: Vitest 5 (#71), e2e gating and SHA pins (#73) |
@@ -103,7 +103,7 @@ PR 5 (gaze-triggered) is needed for looking-while-listening and active learning 
 
 **Flow model: forward-only actions, not trial-to-trial jumps (decided 2026-11-28).** The original sketch had `on_success` / `on_failure` FKs to any trial. That clashes with how the next trial is chosen ("first trial in the participant's order with no result yet"): a jump ahead would later come back to the trials it skipped, and a jump back to a finished trial could never be shown. PsychoPy and jsPsych have no "go to trial X" either; their flows only move forward, with *skip if* (PsychoPy Routine settings / jsPsych `conditional_function`), *end loop early* (`loop.finished = True`) and *repeat until correct* (inner loop with large `nReps` / `loop_function`). Stage 3 follows the same model. For success and for failure separately, the researcher picks:
 - **Show first:** nothing, or a detour trial shown once off-sequence, like an attention getter (feedback, reminder).
-- **Then:** carry on, repeat this trial (up to `max_attempts`), or skip the rest of this block ("train until correct, then test"). "Block" here is the inner block (`BlockItem`) the trial is in. All rules, including Stage 4 block rules, act on inner blocks only (decided 2026-12-09).
+- **Then:** carry on, repeat this trial (up to `max_attempts`), or skip the rest of this block ("train until correct, then test"). "Block" here is the inner block (`BlockItem`) the trial is in. All rules, including Stage 4 block rules, act on inner blocks only (proposed 2026-12-09; the 2025 doc asked for outer blocks, so confirm with researchers, see Stage 4's questions).
 
 The run never rewinds: a skipped trial is never shown later. Example, Training block T1 → T2 → T3 and Test block T4 → T5, T1 rule "on success, skip rest of block": success gives T1 → T4 → T5; failure gives T1 → T2 → T3 → T4 → T5. To skip from mid-block to mid-block, researchers split blocks so the target starts a block (accepted as rare).
 
@@ -200,13 +200,13 @@ class BlockTransitionRule(models.Model):
     threshold = FloatField()                # percentage (0–1) or count
     on_met = CharField(choices=[('END_BLOCK', ...), ('END_EXPERIMENT', ...)], default='END_BLOCK')
 ```
-**(revised to match Stage 3's forward-only model)** The earlier `next_outer_block` jump target is dropped: like trial-level jumps it clashes with pending-trial sequencing. Meeting the condition ends this block early (PsychoPy `loop.finished`), or the experiment. **(revised 2026-12-09: inner blocks only)** Rules attach to `BlockItem`, the same level as Stage 3's "skip the rest of this block", so there is one block level to explain; a phase the rule counts across must be one block (no windows spanning blocks).
+**(revised to match Stage 3's forward-only model)** The earlier `next_outer_block` jump target is dropped: like trial-level jumps it clashes with pending-trial sequencing. Meeting the condition ends this block early (PsychoPy `loop.finished`), or the experiment. **(proposed 2026-12-09, to confirm: inner blocks only; the 2025 doc asked for outer blocks)** Rules attach to `BlockItem`, the same level as Stage 3's "skip the rest of this block", so there is one block level to explain; a phase the rule counts across must be one block (no windows spanning blocks).
 
 **Accumulators:** compute from stored `TrialResult`s (dwell from `webgazer_data`, `is_success` from Stage 3), as Stages 2–3 do, instead of a `SubjectData.session_state` JSON blob. Add the blob only if recomputing proves too slow.
 
 **Backend — `nexttrial`:** After each regular trial in the block (once its detour, if any, has been shown), evaluate the block's `BlockTransitionRule`. If met → mark the block's remaining trials skipped (Stage 3 marker).
 
-**Interaction with Stage 3 trial rules (proposed 2026-12-09; confirm with researchers, see questions below):**
+**Interaction with Stage 3 trial rules (proposed 2026-12-09; confirm with researchers, see Stage 4's questions):**
 1. **Scope:** trial rules and block rules both act on the trial's inner block; either can skip its remaining trials.
 2. **Block rule wins:** if a trial's rule says repeat but the block condition is met after it, the block ends and the repeat is dropped. A detour already due is still shown first.
 3. **Tallies use the final attempt** of each trial (dwell average, "first N trials", success rate); earlier attempts don't count. With "repeat later", a queued trial's latest attempt so far counts until its repeat replaces it.
@@ -214,11 +214,30 @@ class BlockTransitionRule(models.Model):
 5. **Checked after every trial shown**, since any trial can turn out to be the last one shown (a trial rule may skip the rest). Rate and habituation conditions only fire once `window_size` trials have been shown, so one early success can't end the block.
 6. **Only regular trials count or trigger a check.** AG, feedback and skipped rows are never in a tally, and an AG placed in another block never triggers that block's rule (stated so the implementation filters them, not because counting them was proposed).
 
+**Look-away trial ending (infant-controlled trials; wanted, decided 2026-12-09).** A third way for a trial to end, besides a response and `max_duration`: once the participant has looked away for X ms. Built with Stage 4 because habituation uses it (each trial's looking time is the habituation measure); it changes no branching.
+- `TrialItem` (or a small related model): `end_on_look_away_ms` (null = off) and where counts as looking (anywhere on screen / target cells, as in the looking check). Needs eye-tracking (`record_gaze`, experiment recording option); not on calibration trials.
+- Browser: a JS port of `roi_cell` (the helper Stage 5 also needs, so it is built here first) follows WebGazer's predictions during the trial; a look-away timer ends the trial like `max_duration` does. Vitest pins its cell logic to the Python `roi_cell` cases.
+- Reported as "look-away" in "Response Keys" (like "timeout"); looking time stays in "Dwell (ms)".
+- Open (researcher questions below): minimum look before a look-away can end the trial; whether lost face tracking counts as looking away; screen vs target area.
+
 **Admin UI:** rule fields on the inner block's form, next to its other settings (randomise trials, background colour), as a section like the trial rule. That form appears on the outer block page (`BlockItemInline`) and on the inner block's own page (`BlockItemAdmin`), so researchers set it where they already set up blocks; no nested inline. The rule still ends only that inner block.
 
 **Flowchart:** On the list-page chart, an "ends early if …" edge from each block with a rule to the next block.
 
 **Verification:** pytest tests simulating habituation (decreasing dwell) and success-count conditions.
+
+**Questions for researchers (ask once Stage 3 is done; none of them change Stage 3):**
+- **Look-away trial ending:** A trial can end once the participant has looked away for X ms. (1) Must they first look for a minimum time (e.g. 500 ms) before a look-away can end the trial? *Proposal: yes, a researcher-set minimum, so a trial can't end at onset.* (2) When face tracking is lost (no gaze predictions), does that count as looking away? *Proposal: yes, after the same X ms; it usually means the child turned away.* (3) Looking away from the screen, or from the target area?
+- **Block level:** The doc says block conditions must work on outer blocks ("go to block X once the condition is met on block Y"). The current proposal puts them on inner blocks, like Stage 3's skip, and only moves forward: meeting the condition ends the block and the run carries on with the next one. Is a habituation or training phase an inner block or a whole outer block in your designs, and is "block X" always the next block?
+- **Counting across blocks:** The doc's windows can span blocks, and success rates can look back over all trials so far. The proposal counts within one block only. Do designs need counts across blocks?
+- **If the condition is never met:** The doc asks about a maximum number of trials. Is a habituation block a fixed set of trials (the block simply ends when they run out), or the same stimuli repeated until the condition is met, up to a maximum?
+- **Other conditions from the doc:** Failure streaks (e.g. 5 incorrect in a row) use the same counter as success streaks ("N successes / failures in a row"), and looking *percentage* over the last n trials is the habituation measure computed as a percentage. Are they needed?
+- **Habituation window reference:** Is the reference dwell always "first N trials" or can the researcher pick any N consecutive trials not including the current one? Rules count within one block only: is a habituation or training phase always a single block (not split into several shuffled blocks)?
+- **Trial and block rules together:** If a trial is due to repeat but the block's condition has just been met, the block ends and the repeat is dropped. Agreed?
+- **Repeated trials in tallies:** Only a trial's final attempt counts towards the block's looking-time average, "first N trials" and success rate. Agreed?
+- **Consecutive successes:** A failed attempt breaks the streak and a successful repeat starts a new one at 1. Agreed? Trials without a success rule (e.g. fillers): leave them out of streaks and success rates, or count them as failures? *Proposal: leave them out.*
+- **When the condition is checked:** After every trial shown, but rate and habituation conditions only once at least N trials have been shown. Agreed?
+- **When the condition is met:** End the block and carry on with the next one, or end the experiment? (Jumping to a specific later block is asked in Scenario 5a, since it would change Stage 3.)
 
 ---
 
@@ -249,7 +268,7 @@ How the per-cell audio files are entered in the trial form (fixed fields for a 1
 
 **Fits the existing trial fields:** `visual_file` stays the picture; `audio_onset` is the moment of choice; `grid_row/grid_col` define the cells; `audio_file` becomes the **fallback** played when there is no clear look (off-screen, no gaze, tie). `NOT_LOOKED_AT` needs exactly two options (otherwise "the other one" is ambiguous). Needs eye-tracking (`record_gaze`, experiment recording option), like the dwell check.
 
-**Selection runs in the browser** (no `selectstimulus` endpoint): the trial dict carries the options, all audio is preloaded, the JS ROI helper finds the most-looked-at cell when `audio_onset` is reached, and the chosen audio plays with no server round trip (a delay there would spoil onset timing). The result posts the chosen cell and the audio's actual start time (client clock, same as the gaze samples' `t`), stored on `TrialResult` and in the result's settings snapshot.
+**Selection runs in the browser** (no `selectstimulus` endpoint): the trial dict carries the options, all audio is preloaded, the JS ROI helper (built in Stage 4 for look-away ending) finds the most-looked-at cell when `audio_onset` is reached, and the chosen audio plays with no server round trip (a delay there would spoil onset timing). The result posts the chosen cell and the audio's actual start time (client clock, same as the gaze samples' `t`), stored on `TrialResult` and in the result's settings snapshot.
 
 **Report:** "Chosen Cell (row,col)", "Audio Played", "Fallback Used", and for `NOT_LOOKED_AT` a "Look Latency (ms)" column (audio start → first sample in the target cell), computed from `webgazer_data` like dwell.
 
@@ -265,6 +284,8 @@ How the per-cell audio files are entered in the trial form (fixed fields for a 1
 - New `TrialItem` field: `visual_type = CharField(choices=['IMAGE', 'VIDEO', 'TEXT', 'NONE'], default='IMAGE')` (`NONE` = background colour only, e.g. audio-only feedback trials; until then researchers upload a blank image), `visual_text = CharField(null=True)`, `visual_text_style = JSONField(null=True)` (font size, colour, position)
 - Frontend: `showNextTrial()` checks `stimulus_type === 'text'` (renamed from `trial_type` in PR 2a) → renders a styled `<div>` instead of `<img>`/`<video>`
 - `create_trial_dict()` (or new `nexttrial` endpoint) includes `visual_text` and `visual_text_style`
+
+**Question for researchers (after Stage 3):** Is text stimuli blocking any active experiment designs, or can it wait?
 
 ---
 
@@ -337,7 +358,7 @@ All examples use one list: a Training block T1 → T2 → T3, then a Test block 
 T1 counts as a success if the participant presses "left"; whatever happens, T2 comes next. This only defines success and records it.
 - **1a. What counts as success.** A response key, a click (anywhere, or in a target cell of the trial's grid), looking at a target cell or anywhere on screen long enough, or a response and looking together? Several keys can count as success (e.g. "left or up", or "left or a click"), and a target can be several cells (a click in A or B; looking at A or B, with looking time summed over them). *Proposal: a response criterion takes a list of keys (and "click"), the key that ended the trial decides; targets are a set of cells or anywhere; at most one response and one gaze criterion per trial, combined with AND (both must pass) or OR (either is enough), chosen by the researcher; see Scenario 4 for what happens when they fail.* Does any design need something this can't express (e.g. "at least X ms in one of the cells" rather than summed)?
 - **1b. No response.** A success key or click only works on trials set to "Require user input" (otherwise responses aren't recorded). On those, if T1 times out with no key press or click, is that a failure (same as a wrong key), or a separate outcome with its own settings (which, like every outcome, would by default just carry on to the next trial)? *Proposal: a failure, since the trial required a response. The results mark it as "timeout", not just a failure.*
-- **1c. Gaze success.** Is "total looking time in the target ≥ X ms" the right measure (target = one cell of the grid, or anywhere on screen, as for the dwell check), or do designs need looking time within a window (e.g. after audio onset)? (First-look measures are left out: WebGazer isn't precise enough to time the first look reliably.)
+- **1c. Gaze success.** How should looking at the target (one or more grid cells, or anywhere on screen, as for the dwell check) be measured? Options: total time (ms), percentage of on-screen looking (%), or longest single look (ms); A single look is less reliable with WebGazer: jitter across cell edges breaks a look into pieces. *Proposal: all 3 options, total time as default?*
 
 **Scenario 2 — Feedback, then carry on.**
 T1 success → "well done" trial → T2; T1 failure → "try again" trial → T2.
@@ -371,18 +392,6 @@ The success rule (Scenarios 1–4) already provides up to three outcomes: lookin
 - **7a. Do any designs need a different path per response?** *Proposal: if any does, build cases from the start, replacing the success rule (its checks become cases), since changing after 2.0.0 means migrating existing experiments. The cost is a longer trial form (a variable list, so probably its own page because of the nesting limit).*
 
 
-### Questions for researchers — later stages
-
-None of these block Stage 3 (its model supports either answer); ask them in the same session if convenient.
-
-- **Stage 4 — habituation window reference:** Is the reference dwell always "first N trials" or can the researcher pick any N consecutive trials not including the current one? Rules count within one block only: is a habituation or training phase always a single block (not split into several shuffled blocks)?
-- **Stage 4 — trial and block rules together:** If a trial is due to repeat but the block's condition has just been met, the block ends and the repeat is dropped. Agreed?
-- **Stage 4 — repeated trials in tallies:** Only a trial's final attempt counts towards the block's looking-time average, "first N trials" and success rate. Agreed?
-- **Stage 4 — consecutive successes:** A failed attempt breaks the streak and a successful repeat starts a new one at 1. Agreed? Trials without a success rule (e.g. fillers): leave them out of streaks and success rates, or count them as failures? *Proposal: leave them out.*
-- **Stage 4 — when the condition is checked:** After every trial shown, but rate and habituation conditions only once at least N trials have been shown. Agreed?
-- **Stage 4 — when the condition is met:** End the block and carry on with the next one, or end the experiment? (Jumping to a specific later block is asked in Scenario 5a, since it would change Stage 3.)
-- **Stage 6 — urgency:** Is text stimuli blocking any active experiment designs, or can it wait until after Stage 3?
-
 ---
 
 ## Testing Requirements (all PRs)
@@ -390,7 +399,7 @@ None of these block Stage 3 (its model supports either answer); ask them in the 
 - **Existing tests must continue to pass** after every PR: `uv run pytest` (Python) and `npm test` (Vitest unit + Playwright e2e).
 - **Update or delete tests** that break due to intentional behaviour changes (e.g. the trials-data JSON in the template changing shape in PR 1).
 - **New backend logic gets pytest coverage**: parametrise over edge cases (no trials remaining, mid-session resume, error paths).
-- **New JS logic gets Vitest unit tests** where the function is pure or easily isolated (e.g. the Stage 5 JS ROI helper; Stage 2's dwell calculation ended up server-side).
+- **New JS logic gets Vitest unit tests** where the function is pure or easily isolated (e.g. the JS ROI helper for look-away ending and Stage 5; Stage 2's dwell calculation ended up server-side).
 - **New user-facing flows get Playwright e2e tests**: at minimum a happy-path test per PR that runs a minimal experiment through to the thank-you page.
 - **Test-driven where practical**: write the pytest/Vitest test first for new backend endpoints and pure JS helpers, then implement.
 
