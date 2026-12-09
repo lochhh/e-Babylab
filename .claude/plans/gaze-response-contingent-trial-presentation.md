@@ -15,7 +15,7 @@ e-Babylab originally pre-generated the full ordered trial sequence on the server
 | PR 2a-fix | Stage 2 follow-up: recover unsent media uploads, wait for uploads on fullscreen exit / global timeout | Medium | Released in `v2.0.0a4` (#41) |
 | CDI | CDI instrument packages: `.cdi.zip` built by an R script, server-side calibration per test length in a background worker, theta scores, held-out quality checks (`.claude/plans/cdi.md`) | Large | Released in `v2.0.0a5` (#74) |
 | CDI labels | Per-experiment CDI word labels; docs on how estimation differs from the papers (`cdi.md` §3) | Medium | Not started; before `v2.0.0b1` |
-| PR 3 | Stage 3: Response-contingent branching (`TrialBranchRule` with detour then carry on/repeat/skip-block, feedback trials, `is_success`, Mermaid edges) | Medium | In progress (branch `response-branching`) → `v2.0.0a6` |
+| PR 3 | Stage 3: Response-contingent branching (`TrialBranchRule` with detour then carry on/repeat/skip-block, feedback trials, `is_success`, Mermaid chart split into list and block pages) | Medium | In progress (branch `response-branching`) → `v2.0.0a6` |
 | PR 2b | Stage 2: Interactive Reactflow admin editor for trial branching | Large — custom admin view + bundled JS | Deferred: after PR 3, ideally after PR 4 |
 | PR 4 | Stage 4: Block-level accumulated conditions (`BlockTransitionRule`: end the block early when habituation or success conditions are met) | Large | Not started |
 | PR 5 | Stage 5: Gaze-triggered audio selection (looked-at / not-looked-at, chosen in the browser, per-cell audio) | Large | Not started |
@@ -81,7 +81,7 @@ PR 5 (gaze-triggered) is needed for looking-while-listening and active learning 
 
 **Also in PR 2a:** `create_trial_dict`'s `trial_type` key (video/image) was renamed to `stimulus_type`; experiment import remaps `attention_getter` to the imported copies; switching a saved experiment from eye-tracking to non-eye-tracking clears dwell checks and resets CAL/AG trials to REG after a browser confirm (cannot be undone). Admin: the trial form groups its fields into sections, and the eye-tracking sections only appear when the experiment records eye-tracking.
 
-**Mermaid flowchart (read-only):** `flowchart.list_flowchart(list_item)` renders in the `ListItem` change view: outer/inner blocks as nested subgraphs, solid arrows for configured order (none when randomised), AGs as a distinct shape with dashed edges labelled with the threshold (and cell). Shows saved state only. Mermaid comes from jsdelivr, version pinned with an SRI hash; if the CDN is unreachable the raw source is shown. Stages 3 and 4 extend it.
+**Mermaid flowchart (read-only):** `flowchart.list_flowchart(list_item)` renders in the `ListItem` change view: outer/inner blocks as nested subgraphs, solid arrows for configured order (none when randomised), AGs as a distinct shape with dashed edges labelled with the threshold (and cell). Shows saved state only. Mermaid comes from jsdelivr, version pinned with an SRI hash; if the CDN is unreachable the raw source is shown. PR 3 splits it into a list-page block chart and per-block trial charts (see Stage 3).
 
 **Unsent media uploads (#41).** Recordings upload as 1 s chunks through a sequential queue, with a merge request last; leaving the page dropped the rest, leaving unmerged chunks on disk.
 - `webcam.recover_recordings` merges leftover chunks of a result with no `webcam_file` into `…_partial.webm` and attaches it, on resume and at report time (only chunks untouched for 10 min).
@@ -174,9 +174,12 @@ With OR, the failure rows become one "If both fail" row (and "If either passes")
 
 **No cycles (applies to the success rule and to Scenario 7's cases):** (1) actions only move forward (carry on / repeat / skip rest of block), so no path leads back to an earlier trial; (2) any "repeat" requires `max_attempts`, counted per trial across all outcomes or cases, which also bounds "repeat later" queues; once used up, the run carries on without the failure detour (Scenario 3b); (3) detour trials (AG, Feedback) can't have rules of their own, so feedback can't lead to more feedback (extends Stage 2's "only regular trials have an attention getter"). Enforced by DB constraints and `clean()`, like the Stage 2 rules.
 
-**Flowchart:** Extend the PR 2a Mermaid diagram (`list_flowchart`) with the rule actions: repeat as a self-loop, detours as dashed edges (like AG edges), skip-block as an edge from the trial to the next block, so the read-only view stays complete until PR 2b.
+**Flowchart: split by page level (decided 2026-12-09).** One list-wide chart of every trial grows too long once rules add edges, so PR 3 splits it:
+- **List page** (`list_flowchart`): outer blocks → inner blocks only, no trials. Order edges, Stage 4 block rules, and a badge per inner block (e.g. "3 trials with rules · 2 AGs"); a plain list of links to each inner block's page under the chart (Mermaid `click` links would need `securityLevel: 'loose'`).
+- **Inner block page** (new `block_flowchart(block)`, on `BlockItemAdmin`, where trials and their rules are edited): that block's trials, order edges, repeat as a self-loop, detours as dashed edges, skip-block as an edge to a "next block" node. A detour trial in another block shows as an outside node labelled with its location ("AG-video — Outer 1 › Feedback").
+- Both charts sit in a container capped with `max-height` + `overflow: auto`, as a fallback for long blocks (the Grappelli show/hide group stays).
 
-**Verification:** Parametrised pytest tests for all combinations of key/gaze/both success criteria and actions; `list_flowchart` output for rule edges.
+**Verification:** Parametrised pytest tests for all combinations of key/gaze/both success criteria and actions; `block_flowchart` output for rule edges and outside detour nodes; `list_flowchart` output for blocks and badges.
 
 ---
 
@@ -213,7 +216,7 @@ class BlockTransitionRule(models.Model):
 
 **Admin UI:** rule fields on the inner block's form, next to its other settings (randomise trials, background colour), as a section like the trial rule. That form appears on the outer block page (`BlockItemInline`) and on the inner block's own page (`BlockItemAdmin`), so researchers set it where they already set up blocks; no nested inline. The rule still ends only that inner block.
 
-**Flowchart:** Extend the Mermaid diagram with an "ends early if …" edge from each block with a rule to the next block.
+**Flowchart:** On the list-page chart, an "ends early if …" edge from each block with a rule to the next block.
 
 **Verification:** pytest tests simulating habituation (decreasing dwell) and success-count conditions.
 
@@ -299,7 +302,7 @@ Researchers confirmed they need a visual flowchart from Stage 2 onward; FK dropd
 
 **Milestone sequence for UI:**
 1. Done in PR 2a: read-only Mermaid flowchart in the `ListItem` admin change view.
-2. PR 3 and PR 4: each extends the Mermaid diagram with the edges it adds (trial branch edges, then block transitions).
+2. PR 3 splits the Mermaid chart by page (list page: blocks; inner block page: trials and their rule edges) and caps its height; PR 4 adds block-rule edges to the list-page chart.
 3. PR 2b: Interactive Reactflow editor as a dedicated admin view. Drag edges to create/update branch rules; click nodes to edit trial properties.
 
 **Why PR 2b waits (decided 2026-11-28):** PR 2b is a usability layer, not groundwork; PRs 3–5 don't depend on it. The dependency runs the other way: its main edit action creates `TrialBranchRule`s, which PR 3 introduces, so built now it could only edit `attention_getter` links. Build it once PR 3 (ideally PR 4) has settled the edge types, so it isn't reworked per rule model. Pull it forward only if beta researchers find form-based branching setup in PR 3 too hard.
@@ -318,7 +321,7 @@ The interactive Reactflow admin editor (PR 2b) uses a **scoped Vite build** in i
 4. **Migrations before v2.0.0:** No production data, so unreleased migrations can be edited in place and need no data step.
 5. **Branching flow (Stage 3, revised 2026-11-28):** Forward-only actions (detour, then carry on / repeat / skip rest of block), not trial-to-trial jumps, following PsychoPy/jsPsych. Stage 4 block transitions follow the same model. "Repeat later" (old `repeat_mode = ENQUEUE`) is reopened as Scenario 3.
 6. **Stage 5 priority:** Needed soon; in the near-term plan alongside Stage 4.
-7. **Branching UI:** Visual flowchart required from day one. Mermaid read-only diagram shipped with PR 2a; PR 3 and PR 4 extend it with their edges; the interactive Reactflow editor (PR 2b) follows PR 3, after the MVP.
+7. **Branching UI:** Visual flowchart required from day one. Mermaid read-only diagram shipped with PR 2a; PR 3 splits it into a list-page block chart and per-block trial charts, and PR 4 adds block-rule edges; the interactive Reactflow editor (PR 2b) follows PR 3, after the MVP.
 
 ## Remaining Open Questions (resolve before each stage)
 
