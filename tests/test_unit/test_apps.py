@@ -176,3 +176,31 @@ def test_post_migrate_does_nothing_unless_migrated_to_the_latest(
     _send_post_migrate(plan)
 
     assert queued == []
+
+
+class TestFolderAdminActions:
+    """Tests for the filer folder actions trimmed by ExperimentsConfig.ready()."""
+
+    @pytest.fixture
+    def folder_actions(self, rf, admin_user):
+        """Return the action names the folder admin offers a superuser."""
+        from django.contrib import admin
+        from filer.models import Folder
+
+        request = rf.get("/")
+        request.user = admin_user
+        return admin.site._registry[Folder].get_actions(request)
+
+    @pytest.mark.parametrize(
+        ("action", "offered"),
+        [
+            ("resize_images", False),
+            ("delete_files_or_folders", True),
+            ("move_files_and_folders", True),
+            ("copy_files_and_folders", True),
+            ("rename_files", True),
+        ],
+    )
+    def test_resize_removed_others_kept(self, folder_actions, action, offered):
+        """Resize overwrites originals in place, so it is not offered; the rest stay."""
+        assert (action in folder_actions) is offered

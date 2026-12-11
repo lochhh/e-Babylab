@@ -46,7 +46,10 @@ class ExperimentsConfig(AppConfig):
     name = "experiments"
 
     def ready(self):
-        """Connect the recalibration hook and patch filer's file_icon_url.
+        """Connect the recalibration hook and patch filer's admin.
+
+        Filer's "Resize selected images" folder action is removed: it overwrites
+        the originals in place, and stimuli are already scaled to the screen.
 
         Filer's file_icon_url gets an erroneous escapejs stripped from the icon URL.
 
@@ -55,6 +58,7 @@ class ExperimentsConfig(AppConfig):
         'file-unknown.svg'. The URL is in a data-* HTML attribute, not inline JS,
         so no JavaScript escaping is needed.
         """
+        from filer.admin.folderadmin import FolderAdmin
         from filer.settings import FILER_TABLE_ICON_SIZE
         from filer.templatetags import filer_admin_tags as _filer_tags
 
@@ -69,4 +73,5 @@ class ExperimentsConfig(AppConfig):
             return file._file_icon_url_safe_cache
 
         _filer_tags.register.simple_tag(file_icon_url)
+        FolderAdmin.actions = [a for a in FolderAdmin.actions if a != "resize_images"]
         post_migrate.connect(requeue_outdated_calibrations, sender=self)
