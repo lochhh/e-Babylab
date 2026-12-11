@@ -4,6 +4,34 @@
     {{ block.super }}
     <!-- Match filer button styles to grappelli -->
     <style>
+        /* Filer emits Django 6.1's <ol class="breadcrumbs">; grappelli only styles #grp-breadcrumbs > ul */
+        #grp-breadcrumbs > ol {
+            margin: 0; border: 0; overflow: hidden;
+            padding: 5px 20px !important;
+            text-shadow: 0 1px 0 var(--grp-text-shadow-color);
+        }
+        #grp-breadcrumbs > ol li {
+            list-style-type: none; white-space: nowrap; float: left;
+            padding-left: 5px; padding-right: 5px;
+        }
+        #grp-breadcrumbs > ol li:first-child { padding-left: 0; }
+        #grp-breadcrumbs > ol li:last-child { padding-right: 0; }
+        #grp-breadcrumbs > ol a {
+            display: block; padding-right: 15px;
+            background: var(--grp-spritesheet) no-repeat 100% -17709px;
+        }
+        #grp-breadcrumbs > ol a:hover { background-position: 100% -17037px; }
+        /* Filer's rename/copy/move/delete pages use bare lists that grappelli's reset flattens */
+        #grp-content-container > ul:not([class]) ul,
+        #grp-content-container > ul:not([class]),
+        #grp-content-container .help ul { list-style: disc; padding-left: 20px; margin: 5px 0 10px; }
+        #grp-content-container .help dl { margin: 5px 0 10px; }
+        #grp-content-container .help dt { font-family: monospace; margin-top: 6px; }
+        #grp-content-container .help dd { margin-left: 20px; color: #999; }
+        /* Filer's form.as_p fields: grappelli's fixed-height inputs overflow the bare <p> rows */
+        #grp-content-container form > div > p:has(> select, > input:not([type="hidden"])) {
+            display: flex; align-items: center; gap: 8px; margin: 0 0 10px;
+        }
         /* Filer browser buttons */
         .navigator-button:not(.filter-files-button),
         .navigator-button:not(.filter-files-button):visited,
