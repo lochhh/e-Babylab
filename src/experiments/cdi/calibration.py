@@ -15,7 +15,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 from django.db import transaction
-from django.tasks import task
+from django.tasks import TaskResultStatus, task
 from django.utils import timezone
 
 from . import cat
@@ -338,12 +338,25 @@ def queue_calibration(instrument) -> None:
     """Mark an instrument as calibrating and queue its calibration task.
 
     Marking it first keeps a second request (e.g. another deploy's migrate) from
-    queueing the same work again.
+    queueing the same work again. If the previous run's worker stopped, that run's
+    task result is marked failed, since no worker will ever finish it.
 
     Args:
         instrument: The :class:`~experiments.models.Instrument` to calibrate.
 
     """
+    if instrument.worker_stopped():
+        from background_tasks.models import CalibrationRun
+
+        CalibrationRun.objects.filter(
+            task_path=CalibrationRun.TASK_PATH,
+            args_kwargs__args__0=instrument.pk,
+            status=TaskResultStatus.RUNNING,
+        ).update(
+            status=TaskResultStatus.FAILED,
+            finished_at=timezone.now(),
+            traceback="The worker stopped responding; the calibration was requeued.",
+        )
     instrument.status = instrument.CALIBRATING
     instrument.calibration_queued = timezone.now()
     instrument.calibration_heartbeat = None

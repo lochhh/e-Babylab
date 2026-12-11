@@ -83,6 +83,50 @@ def test_queue_calibration_marks_the_instrument(instrument_row_factory, monkeypa
     assert instrument.calibration_done is instrument.calibration_total is None
 
 
+@pytest.mark.parametrize(
+    ("heartbeat_minutes_ago", "expected"),
+    [(10, "FAILED"), (0, "RUNNING")],
+    ids=["worker-stopped", "worker-alive"],
+)
+def test_queue_calibration_fails_the_stopped_workers_run(
+    instrument_row_factory, monkeypatch, heartbeat_minutes_ago, expected
+):
+    """Requeueing after the worker stopped closes its run; a live run is left alone.
+
+    Another instrument's run is never touched.
+    """
+    from django_tasks_db.models import DBTaskResult, get_date_max
+
+    monkeypatch.setattr(
+        calibration, "calibrate_instrument", SimpleNamespace(enqueue=lambda pk: None)
+    )
+    instrument = instrument_row_factory(
+        status=Instrument.CALIBRATING,
+        calibration_heartbeat=timezone.now()
+        - datetime.timedelta(minutes=heartbeat_minutes_ago),
+    )
+    other = instrument_row_factory()
+
+    def run(pk):
+        return DBTaskResult.objects.create(
+            task_path="experiments.cdi.calibration.calibrate_instrument",
+            args_kwargs={"args": [pk], "kwargs": {}},
+            backend_name="default",
+            run_after=get_date_max(),
+            status="RUNNING",
+        )
+
+    own, others = run(instrument.pk), run(other.pk)
+
+    calibration.queue_calibration(instrument)
+
+    own.refresh_from_db()
+    others.refresh_from_db()
+    assert own.status == expected
+    assert (own.finished_at is not None) is (expected == "FAILED")
+    assert others.status == "RUNNING"
+
+
 def test_str_names_language_form_measure_and_wordbank_date(instrument_row_factory):
     """Instruments are named by language, form, measure and Wordbank retrieval date."""
     assert (
