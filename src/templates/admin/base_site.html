@@ -188,5 +188,20 @@
             display: none !important;
         }
     </style>
+    <script>
+        // Grappelli's actions.js marks checked filer table rows "grp-selected", but filer only
+        // enables its delete/copy/move toolbar when a row is "selected". Mirror it; filer reads it on a timeout.
+        document.addEventListener("change", function () {
+            document.querySelectorAll(".navigator-table tr").forEach(function (tr) {
+                var box = tr.querySelector("input.action-select");
+                if (box) tr.classList.toggle("selected", box.checked);
+            });
+        });
+        // Back navigation restores ticked boxes without a change event; replay one so both handlers run.
+        window.addEventListener("pageshow", function () {
+            var box = document.querySelector(".navigator-table input.action-select:checked");
+            if (box) box.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+    </script>
 
 {% endblock %}
